@@ -1,0 +1,213 @@
+import { Fragment, useState } from 'react';
+import type { CSSProperties, Ref } from 'react';
+import { dayLabel, duration, sessionBreakdown, sessionTime } from './study';
+import type { Data, Day, Session } from './study';
+
+export type HistoryEditor =
+  | { kind: 'manual'; day: Day }
+  | { kind: 'correction'; session: Session; attempt: number | null; seconds: number }
+  | { kind: 'delete_session'; session: Session };
+
+type HistoryProps = { data: Data; live: number };
+
+export function HistorySessions({
+  data,
+  live,
+  day,
+  sessions,
+  heading,
+  onEdit,
+}: HistoryProps & {
+  day: Day;
+  sessions: Session[];
+  heading: Ref<HTMLHeadingElement>;
+  onEdit: (editor: HistoryEditor) => void;
+}) {
+  const [selected, setSelected] = useState<number>();
+  const rows = [...sessions].reverse();
+  const showDetail = rows.some((session) => session.id === selected);
+
+  return (
+    <section className="history-section" aria-labelledby="history-sessions">
+      <div className="between history-heading">
+        <h3 id="history-sessions" ref={heading} tabIndex={-1}>
+          {rows.length === 1 ? '1 sessão registrada' : `${rows.length} sessões registradas`}
+        </h3>
+        {data.subjects.length > 0 && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.focus();
+              onEdit({ kind: 'manual', day });
+            }}
+          >
+            Registrar sessão
+          </button>
+        )}
+      </div>
+      {!rows.length ? (
+        <p className="surface muted">Nenhuma sessão registrada neste dia.</p>
+      ) : (
+        <div className="history-ledger" style={{ '--history-rows': rows.length } as CSSProperties}>
+          {rows.map((session) => {
+            const expanded = session.id === selected;
+            const open = session.id === data.active?.session;
+            return (
+              <Fragment key={session.id}>
+                <button
+                  type="button"
+                  className="history-row"
+                  aria-expanded={expanded}
+                  aria-controls={expanded ? 'history-detail' : undefined}
+                  onClick={() => setSelected(expanded ? undefined : session.id)}
+                >
+                  <span>
+                    <strong>{data.subjects.find((subject) => subject.id === session.subject)?.name}</strong>
+                    <small>{open ? 'Sessão aberta' : 'Encerrada'}</small>
+                  </span>
+                  <strong className="figures">{duration(sessionTime(session, data.active, live))}</strong>
+                </button>
+                {expanded && <SessionDetail data={data} live={live} session={session} onEdit={onEdit} />}
+              </Fragment>
+            );
+          })}
+          {!showDetail && (
+            <p className="surface history-detail history-hint muted">
+              Selecione uma sessão para conferir os tempos e fazer ajustes.
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SessionDetail({
+  data,
+  live,
+  session,
+  onEdit,
+}: HistoryProps & {
+  session: Session;
+  onEdit: (editor: HistoryEditor) => void;
+}) {
+  const open = session.id === data.active?.session;
+  const breakdown = sessionBreakdown(session, data.active, live);
+  const total = sessionTime(session, data.active, live);
+  return (
+    <section className="surface history-detail" id="history-detail" aria-labelledby="history-detail-title">
+      <header className="between surface-head">
+        <h3 id="history-detail-title">{data.subjects.find((subject) => subject.id === session.subject)?.name}</h3>
+        <strong className="figures">{duration(total)}</strong>
+      </header>
+      <dl className="history-breakdown">
+        <div>
+          <dt>Sem exercício</dt>
+          <dd className="figures">{duration(breakdown.other)}</dd>
+        </div>
+        {breakdown.attempts.map((attempt, i) => {
+          const title = data.exercises.find((exercise) => exercise.id === attempt.exercise)?.title;
+          return (
+            <div key={i}>
+              <dt>
+                {title}
+                <small>Tentativa {i + 1} da sessão</small>
+              </dt>
+              <dd className="history-attempt">
+                <strong className="figures">{duration(attempt.seconds)}</strong>
+                {!open && (
+                  <button
+                    type="button"
+                    aria-label={`Corrigir tentativa ${i + 1} de ${title}`}
+                    onClick={(event) => {
+                      event.currentTarget.focus();
+                      onEdit({ kind: 'correction', session, attempt: i, seconds: attempt.seconds });
+                    }}
+                  >
+                    Corrigir tentativa
+                  </button>
+                )}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+      {open ? (
+        <p className="muted">Finalize a sessão em Estudo para corrigir o tempo.</p>
+      ) : (
+        <div className="inline history-actions">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.focus();
+              onEdit({ kind: 'correction', session, attempt: null, seconds: total });
+            }}
+          >
+            Corrigir total
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.focus();
+              onEdit({ kind: 'delete_session', session });
+            }}
+          >
+            Excluir sessão…
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function HistoryExercises({ data, live }: HistoryProps) {
+  const attemptsByExercise = new Map<number, { day: Day; seconds: number }[]>();
+  for (const session of data.sessions) {
+    for (const attempt of sessionBreakdown(session, data.active, live).attempts) {
+      const list = attemptsByExercise.get(attempt.exercise) ?? [];
+      list.push({ day: session.day, seconds: attempt.seconds });
+      attemptsByExercise.set(attempt.exercise, list);
+    }
+  }
+
+  return (
+    <section className="surface" aria-labelledby="history-exercises">
+      <h3 id="history-exercises" className="surface-head">
+        Histórico por exercício
+      </h3>
+      {!data.exercises.length && <p className="muted">Nenhum exercício registrado.</p>}
+      {data.exercises.map((exercise) => {
+        const attempts = (attemptsByExercise.get(exercise.id) ?? []).sort((a, b) => b.day.localeCompare(a.day));
+        const subject = data.subjects.find((subject) => subject.id === exercise.subject)?.name;
+        return (
+          <details className="exercise-entry" key={exercise.id}>
+            <summary className="entry-summary">
+              <span>
+                <strong>{exercise.title}</strong>
+                <small className="history-exercise-meta">
+                  {subject}
+                  {exercise.done && ` · Concluído em ${dayLabel(exercise.done)}`}
+                </small>
+              </span>
+              <small>
+                {attempts.length} {attempts.length === 1 ? 'tentativa' : 'tentativas'}
+              </small>
+            </summary>
+            {attempts.length === 0 ? (
+              <p className="muted">Nenhuma tentativa cronometrada.</p>
+            ) : (
+              <ul className="history-attempt-log">
+                {attempts.map((attempt, i) => (
+                  <li className="between" key={i}>
+                    <time dateTime={attempt.day}>{dayLabel(attempt.day)}</time>
+                    <strong className="figures">{duration(attempt.seconds)}</strong>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
+        );
+      })}
+    </section>
+  );
+}

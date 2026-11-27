@@ -1,0 +1,256 @@
+export type Day = string;
+export type Subject = { id: number; name: string };
+type Exercise = { id: number; subject: number; title: string; done: Day | null };
+type Attempt = { exercise: number; seconds: number };
+export type Session = { id: number; day: Day; subject: number; attempts: Attempt[]; other: number };
+export type Data = {
+  subjects: Subject[];
+  goals: { day: Day; subject: number; minutes: number }[];
+  exercises: Exercise[];
+  planned: { day: Day; exercise: number }[];
+  tasks: { id: number; day: Day; title: string; done: boolean }[];
+  sessions: Session[];
+  active: { session: number; attempt: number | null; started: number | null } | null;
+};
+
+export type Period = 'week' | 'month';
+// Datas civis em ISO. O fim é exclusivo para que os períodos vizinhos não contem o mesmo dia.
+type Range = { start: Day; end: Day };
+
+export const MIN_DAY = '1900-01-01';
+export const MAX_DAY = '9998-12-31';
+export const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+export const asUTC = (day: Day) => new Date(`${day}T00:00:00Z`);
+
+export function duration(seconds: number) {
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor(seconds / 60) % 60;
+  const secs = seconds % 60;
+  const parts = [];
+  if (hours) parts.push(`${hours}\u00a0h`);
+  if (mins) parts.push(`${mins}\u00a0min`);
+  if (secs || !parts.length) parts.push(`${secs}\u00a0s`);
+  return parts.join(' ');
+}
+
+export function sessionTime(session: Session, active: Data['active'] = null, live = 0) {
+  return session.other + sum(session.attempts.map((a) => a.seconds)) + (session.id === active?.session ? live : 0);
+}
+
+export function sessionBreakdown(session: Session, active: Data['active'], live: number) {
+  const elapsed = session.id === active?.session ? live : 0;
+  const attempt = active?.session === session.id ? active.attempt : null;
+  return {
+    other: session.other + (attempt === null ? elapsed : 0),
+    attempts: session.attempts.map((entry, index) => ({
+      ...entry,
+      seconds: entry.seconds + (attempt === index ? elapsed : 0),
+    })),
+  };
+}
+
+export function shift(day: Day, days: number): Day {
+  const date = asUTC(day);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function shiftMonth(day: Day, months: number): Day {
+  const target = asUTC(day);
+  const dayOfMonth = target.getUTCDate();
+  target.setUTCMonth(target.getUTCMonth() + months, 1);
+  const last = new Date(target);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  target.setUTCDate(Math.min(dayOfMonth, last.getUTCDate()));
+  return target.toISOString().slice(0, 10);
+}
+
+export function localToday(): Day {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((value, i) => String(value).padStart(i === 0 ? 4 : 2, '0'))
+    .join('-');
+}
+
+const formats = {
+  short: new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }),
+  long: new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }),
+  month: new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
+  week: new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+};
+
+export function dayLabel(day: Day, long = false) {
+  return formats[long ? 'long' : 'short'].format(asUTC(day));
+}
+
+export function fullDayLabel(day: Day) {
+  const label = dayLabel(day, true);
+  return `${label[0].toUpperCase()}${label.slice(1)} de ${day.slice(0, 4)}`;
+}
+
+export function parseDayLabel(value: string): Day | undefined {
+  const parts = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim());
+  if (!parts) return;
+  const [, date, month, year] = parts;
+  const day = `${year}-${month}-${date}`;
+  if (day >= MIN_DAY && day <= MAX_DAY && asUTC(day).getUTCDate() === Number(date)) return day;
+}
+
+export const monthLabel = (day: Day) => formats.month.format(asUTC(day));
+export const rangeLabel = ({ start, end }: Range) => formats.week.formatRange(asUTC(start), asUTC(shift(end, -1)));
+export const startOfMonth = (day: Day): Day => `${day.slice(0, 7)}-01`;
+export const startOfWeek = (day: Day): Day => shift(day, -((asUTC(day).getUTCDay() + 6) % 7));
+export const clampDay = (day: Day): Day => (day < MIN_DAY ? MIN_DAY : day > MAX_DAY ? MAX_DAY : day);
+
+export function periodRange(day: Day, period: Period): Range {
+  if (period === 'month') {
+    const start = startOfMonth(day);
+    return { start, end: shiftMonth(start, 1) };
+  }
+  const start = startOfWeek(day);
+  return { start, end: shift(start, 7) };
+}
+
+export function calendarWeeks(day: Day): Day[][] {
+  const { start, end } = periodRange(day, 'month');
+  const weeks: Day[][] = [];
+  for (let monday = startOfWeek(start); monday < end; monday = shift(monday, 7)) {
+    weeks.push(Array.from({ length: 7 }, (_, i) => shift(monday, i)));
+  }
+  return weeks;
+}
+
+export function periodBuckets(range: Range, period: Period): Range[] {
+  const buckets: Range[] = [];
+  for (let start = range.start; start < range.end;) {
+    const boundary = period === 'week' ? shift(start, 1) : shift(startOfWeek(start), 7);
+    const end = boundary < range.end ? boundary : range.end;
+    buckets.push({ start, end });
+    start = end;
+  }
+  return buckets;
+}
+
+const contains = (range: Range, day: Day) => range.start <= day && day < range.end;
+
+export function dayStudy(data: Data, day: Day, live: number) {
+  const sessions = data.sessions.filter((session) => session.day === day);
+  const goals = data.goals.filter((goal) => goal.day === day);
+  const planned = new Set(data.planned.filter((entry) => entry.day === day).map((entry) => entry.exercise));
+  const exercises = data.exercises.filter((exercise) => planned.has(exercise.id));
+  const tasks = data.tasks.filter((task) => task.day === day);
+  const timeBySubject = new Map<number, number>();
+  const timeByExercise = new Map<number, number>();
+  for (const session of sessions) {
+    const time = sessionTime(session, data.active, live);
+    timeBySubject.set(session.subject, (timeBySubject.get(session.subject) ?? 0) + time);
+    for (const attempt of sessionBreakdown(session, data.active, live).attempts) {
+      timeByExercise.set(attempt.exercise, (timeByExercise.get(attempt.exercise) ?? 0) + attempt.seconds);
+    }
+  }
+  return {
+    sessions,
+    goals,
+    exercises,
+    tasks,
+    timeBySubject,
+    timeByExercise,
+    studyTime: sum([...timeBySubject.values()]),
+    goalTime: sum(goals.map((goal) => goal.minutes * 60)),
+    remaining: sum(goals.map((goal) => Math.max(0, goal.minutes * 60 - (timeBySubject.get(goal.subject) ?? 0)))),
+  };
+}
+
+function creditDay(days: Map<Day, number>, day: Day, seconds: number) {
+  if (seconds > 0) days.set(day, (days.get(day) ?? 0) + seconds);
+}
+
+export function calendarActivity(data: Data, range: Range, live: number) {
+  const timeByDay = new Map<Day, number>();
+  for (const session of data.sessions) {
+    if (contains(range, session.day)) {
+      creditDay(timeByDay, session.day, sessionTime(session, data.active, live));
+    }
+  }
+
+  const plannedDays = new Set<Day>();
+  for (const entries of [data.goals, data.planned, data.tasks]) {
+    for (const { day } of entries) {
+      if (contains(range, day)) plannedDays.add(day);
+    }
+  }
+  return { plannedDays, timeByDay };
+}
+
+export function studyReport(data: Data, range: Range, live: number, subjectId?: number) {
+  const totals = new Map(
+    data.subjects
+      .filter((s) => subjectId === undefined || s.id === subjectId)
+      .map((subject) => [
+        subject.id,
+        { ...subject, studied: 0, planned: 0, attempted: new Set<number>(), completed: 0, days: new Set<Day>() },
+      ]),
+  );
+  const timeByDay = new Map<Day, number>();
+
+  for (const goal of data.goals) {
+    const row = totals.get(goal.subject);
+    if (row && contains(range, goal.day)) row.planned += goal.minutes * 60;
+  }
+
+  for (const session of data.sessions) {
+    const row = totals.get(session.subject);
+    if (!row || !contains(range, session.day)) continue;
+    const studied = sessionTime(session, data.active, live);
+    row.studied += studied;
+    if (studied > 0) row.days.add(session.day);
+    creditDay(timeByDay, session.day, studied);
+
+    for (const attempt of sessionBreakdown(session, data.active, live).attempts) {
+      if (attempt.seconds > 0) row.attempted.add(attempt.exercise);
+    }
+  }
+
+  for (const exercise of data.exercises) {
+    const row = totals.get(exercise.subject);
+    if (row && exercise.done && contains(range, exercise.done)) row.completed += 1;
+  }
+
+  const subjects = [...totals.values()]
+    .map(({ days, attempted, ...row }) => ({ ...row, attempted: attempted.size, daysStudied: days.size }))
+    .sort((a, b) => b.studied - a.studied || a.name.localeCompare(b.name, 'pt-BR'));
+
+  return {
+    subjects,
+    timeByDay,
+    studied: sum(subjects.map((row) => row.studied)),
+    planned: sum(subjects.map((row) => row.planned)),
+    attempted: sum(subjects.map((row) => row.attempted)),
+    completed: sum(subjects.map((row) => row.completed)),
+    daysStudied: timeByDay.size,
+  };
+}
+
+export function subjectStudy(data: Data, range: Range, subjectId: number, live: number) {
+  const days = new Map<Day, { id: number; other: number; attempts: Attempt[] }[]>();
+  const secondsByExercise = new Map<number, number>();
+  for (const session of data.sessions) {
+    if (session.subject !== subjectId || !contains(range, session.day)) continue;
+    const breakdown = sessionBreakdown(session, data.active, live);
+    const entries = days.get(session.day) ?? [];
+    entries.push({ id: session.id, ...breakdown });
+    days.set(session.day, entries);
+    for (const attempt of breakdown.attempts) {
+      secondsByExercise.set(attempt.exercise, (secondsByExercise.get(attempt.exercise) ?? 0) + attempt.seconds);
+    }
+  }
+  const exercises = data.exercises
+    .filter((e) => e.subject === subjectId)
+    .flatMap((e) => {
+      const seconds = secondsByExercise.get(e.id) ?? 0;
+      const completed = e.done !== null && contains(range, e.done);
+      return seconds > 0 || completed ? [{ ...e, seconds, completed }] : [];
+    })
+    .sort((a, b) => b.seconds - a.seconds || a.title.localeCompare(b.title, 'pt-BR'));
+  return { exercises, days: [...days.entries()].sort(([a], [b]) => b.localeCompare(a)) };
+}

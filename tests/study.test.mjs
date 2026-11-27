@@ -1,0 +1,279 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  calendarActivity,
+  calendarWeeks,
+  dayStudy,
+  parseDayLabel,
+  periodBuckets,
+  periodRange,
+  sessionBreakdown,
+  sessionTime,
+  shiftMonth,
+  studyReport,
+  subjectStudy,
+} from '../src/study.ts';
+
+const empty = { subjects: [], goals: [], exercises: [], planned: [], tasks: [], sessions: [], active: null };
+
+test('Brazilian date labels accept valid dates in range and reject invalid dates', () => {
+  assert.equal(parseDayLabel('29/02/2024'), '2024-02-29');
+  assert.equal(parseDayLabel(' 01/01/1900 '), '1900-01-01');
+  assert.equal(parseDayLabel('31/12/9998'), '9998-12-31');
+
+  for (const value of [
+    '29/02/2023',
+    '31/04/2025',
+    '00/01/2025',
+    '01/13/2025',
+    '01/01/1899',
+    '01/01/9999',
+    '1/1/2025',
+    '2025-01-01',
+    '',
+  ]) {
+    assert.equal(parseDayLabel(value), undefined, value);
+  }
+});
+
+test('the day plan shows only its date and counts active time once', () => {
+  const day = '2025-02-10';
+  const otherDay = '2025-02-11';
+  const data = {
+    ...empty,
+    subjects: [
+      { id: 1, name: 'Matemática' },
+      { id: 2, name: 'Programação' },
+    ],
+    goals: [
+      { day, subject: 1, minutes: 40 },
+      { day, subject: 2, minutes: 25 },
+      { day: otherDay, subject: 1, minutes: 90 },
+    ],
+    exercises: [
+      { id: 11, subject: 1, title: 'Frações', done: null },
+      { id: 12, subject: 1, title: 'Equações', done: null },
+      { id: 13, subject: 2, title: 'Loops', done: null },
+      { id: 14, subject: 2, title: 'Funções', done: null },
+    ],
+    planned: [
+      { day, exercise: 11 },
+      { day, exercise: 13 },
+      { day: otherDay, exercise: 12 },
+    ],
+    tasks: [
+      { id: 1, day, title: 'Revisar notas', done: false },
+      { id: 2, day: otherDay, title: 'Ler capítulo', done: false },
+    ],
+    sessions: [
+      {
+        id: 21,
+        day,
+        subject: 1,
+        attempts: [
+          { exercise: 11, seconds: 600 },
+          { exercise: 12, seconds: 0 },
+        ],
+        other: 120,
+      },
+      { id: 22, day, subject: 2, attempts: [{ exercise: 13, seconds: 900 }], other: 300 },
+      { id: 23, day: otherDay, subject: 1, attempts: [{ exercise: 11, seconds: 3600 }], other: 0 },
+    ],
+    active: { session: 21, attempt: 0, started: 1 },
+  };
+
+  const result = dayStudy(data, day, 30);
+  assert.deepEqual(
+    result.sessions.map((session) => session.id),
+    [21, 22],
+  );
+  assert.deepEqual(result.goals, data.goals.slice(0, 2));
+  assert.deepEqual(
+    result.exercises.map((exercise) => exercise.id),
+    [11, 13],
+  );
+  assert.deepEqual(
+    result.tasks.map((task) => task.id),
+    [1],
+  );
+  assert.deepEqual(
+    [...result.timeBySubject],
+    [
+      [1, 750],
+      [2, 1200],
+    ],
+  );
+  assert.deepEqual(
+    [...result.timeByExercise],
+    [
+      [11, 630],
+      [12, 0],
+      [13, 900],
+    ],
+  );
+  assert.equal(result.studyTime, 1950);
+  assert.equal(result.goalTime, 3900);
+  assert.equal(result.remaining, 1950);
+});
+
+test('the calendar uses Monday rows and keeps leap days and year boundaries', () => {
+  assert.equal(shiftMonth('2024-01-31', 1), '2024-02-29');
+  assert.equal(shiftMonth('2025-03-31', -1), '2025-02-28');
+  assert.equal(shiftMonth('2025-12-31', 1), '2026-01-31');
+
+  const february = calendarWeeks('2024-02-12');
+  assert.equal(february[0][0], '2024-01-29');
+  assert.deepEqual(february.at(-1), [
+    '2024-02-26',
+    '2024-02-27',
+    '2024-02-28',
+    '2024-02-29',
+    '2024-03-01',
+    '2024-03-02',
+    '2024-03-03',
+  ]);
+  assert.equal(calendarWeeks('2024-09-01').length, 6);
+  assert.equal(calendarWeeks('2021-02-01').length, 4);
+  assert.deepEqual(periodRange('2025-01-01', 'week'), { start: '2024-12-30', end: '2025-01-06' });
+});
+
+test('monthly chart weeks only contain days of the displayed month', () => {
+  const month = periodRange('2025-01-16', 'month');
+  assert.deepEqual(periodBuckets(month, 'month'), [
+    { start: '2025-01-01', end: '2025-01-06' },
+    { start: '2025-01-06', end: '2025-01-13' },
+    { start: '2025-01-13', end: '2025-01-20' },
+    { start: '2025-01-20', end: '2025-01-27' },
+    { start: '2025-01-27', end: '2025-02-01' },
+  ]);
+  const week = periodRange('2025-01-01', 'week');
+  const days = periodBuckets(week, 'week');
+  assert.equal(days.length, 7);
+  assert.deepEqual(days[0], { start: '2024-12-30', end: '2024-12-31' });
+  assert.deepEqual(days.at(-1), { start: '2025-01-05', end: '2025-01-06' });
+});
+
+test('the calendar marks every kind of plan and sums only the study done on each day', () => {
+  const data = {
+    ...empty,
+    goals: [{ day: '2025-01-01', subject: 1, minutes: 45 }],
+    planned: [{ day: '2025-01-02', exercise: 8 }],
+    tasks: [{ day: '2025-01-03', id: 9, title: 'Ler anotações', done: true }],
+    sessions: [
+      { id: 2, day: '2025-01-02', subject: 1, attempts: [], other: 60 },
+      { id: 3, day: '2025-01-02', subject: 1, attempts: [], other: 40 },
+      { id: 4, day: '2025-01-04', subject: 1, attempts: [], other: 0 },
+      { id: 5, day: '2025-02-01', subject: 1, attempts: [], other: 120 },
+    ],
+    active: { session: 3, attempt: null, started: 1 },
+  };
+  const { plannedDays, timeByDay } = calendarActivity(data, periodRange('2025-01-01', 'month'), 20);
+  assert.deepEqual([...plannedDays], ['2025-01-01', '2025-01-02', '2025-01-03']);
+  assert.deepEqual([...timeByDay], [['2025-01-02', 120]]);
+});
+
+test('tracking counts sessions, distinct exercises and days across week and month boundaries', () => {
+  const programming = { id: 1, name: 'Programação' };
+  const algebra = { id: 2, name: 'Álgebra' };
+  const data = {
+    ...empty,
+    subjects: [programming, algebra],
+    goals: [
+      { day: '2024-12-29', subject: 2, minutes: 20 },
+      { day: '2024-12-30', subject: 1, minutes: 45 },
+      { day: '2025-01-01', subject: 1, minutes: 25 },
+      { day: '2025-01-05', subject: 2, minutes: 30 },
+      { day: '2025-01-06', subject: 2, minutes: 40 },
+    ],
+    exercises: [
+      { id: 11, subject: 1, title: 'Rotas', done: '2025-01-03' },
+      { id: 12, subject: 1, title: 'Testes', done: null },
+      { id: 13, subject: 2, title: 'Sistemas', done: '2024-12-29' },
+      { id: 14, subject: 1, title: 'Middleware', done: null },
+      { id: 15, subject: 2, title: 'Vetores', done: '2025-01-04' },
+    ],
+    sessions: [
+      { id: 21, day: '2024-12-29', subject: 2, attempts: [{ exercise: 13, seconds: 900 }], other: 0 },
+      { id: 22, day: '2024-12-30', subject: 1, attempts: [{ exercise: 11, seconds: 120 }], other: 480 },
+      {
+        id: 23,
+        day: '2024-12-31',
+        subject: 1,
+        attempts: [
+          { exercise: 11, seconds: 180 },
+          { exercise: 14, seconds: 0 },
+        ],
+        other: 0,
+      },
+      { id: 24, day: '2025-01-01', subject: 1, attempts: [], other: 3600 },
+      { id: 25, day: '2025-01-01', subject: 1, attempts: [{ exercise: 11, seconds: 120 }], other: 0 },
+      { id: 26, day: '2025-01-02', subject: 2, attempts: [], other: 1800 },
+      { id: 27, day: '2025-01-05', subject: 1, attempts: [{ exercise: 12, seconds: 0 }], other: 300 },
+      { id: 28, day: '2025-01-06', subject: 2, attempts: [], other: 480 },
+    ],
+    active: { session: 27, attempt: 0, started: 1 },
+  };
+
+  const week = periodRange('2025-01-01', 'week');
+  const report = studyReport(data, week, 30);
+  assert.deepEqual(report.subjects, [
+    { ...programming, studied: 4830, planned: 4200, attempted: 2, completed: 1, daysStudied: 4 },
+    { ...algebra, studied: 1800, planned: 1800, attempted: 0, completed: 1, daysStudied: 1 },
+  ]);
+  assert.equal(report.studied, 6630);
+  assert.equal(report.planned, 6000);
+  assert.equal(report.daysStudied, 5);
+  assert.equal(report.attempted, 2);
+  assert.equal(report.completed, 2);
+  assert.equal(report.timeByDay.get('2025-01-01'), 3720);
+  assert.equal(report.timeByDay.get('2025-01-05'), sessionTime(data.sessions[6], data.active, 30));
+
+  const paused = studyReport(data, week, 0);
+  assert.equal(paused.studied, 6600);
+  assert.equal(paused.attempted, 1);
+  const january = studyReport(data, periodRange('2025-01-01', 'month'), 30);
+  assert.equal(january.studied, 6330);
+  assert.equal(january.planned, 5700);
+  assert.equal(january.attempted, 2);
+  assert.equal(january.completed, 2);
+
+  const filtered = studyReport(data, week, 30, programming.id);
+  const detail = subjectStudy(data, week, programming.id, 30);
+  assert.deepEqual(filtered.subjects, [report.subjects[0]]);
+  assert.equal(filtered.timeByDay.has('2025-01-02'), false);
+  assert.deepEqual(
+    detail.days.map(([day]) => day),
+    ['2025-01-05', '2025-01-01', '2024-12-31', '2024-12-30'],
+  );
+  assert.deepEqual(
+    detail.exercises.map((e) => [e.id, e.seconds, e.completed]),
+    [
+      [11, 420, true],
+      [12, 30, false],
+    ],
+  );
+  const sessionParts = detail.days.flatMap(([, sessions]) => sessions);
+  assert.equal(
+    sessionParts.reduce((n, s) => n + s.other + s.attempts.reduce((a, e) => a + e.seconds, 0), 0),
+    filtered.studied,
+  );
+  assert.equal(sessionBreakdown(data.sessions[6], { ...data.active, attempt: null }, 30).other, 330);
+  assert.deepEqual(subjectStudy(data, periodRange('2026-02-01', 'week'), programming.id, 0), {
+    exercises: [],
+    days: [],
+  });
+});
+
+test('subjects remain selectable when a period has no study', () => {
+  const data = { ...empty, subjects: [{ id: 1, name: 'Programação' }] };
+  const report = studyReport(data, periodRange('2025-02-01', 'month'), 0);
+  assert.deepEqual(report, {
+    subjects: [{ ...data.subjects[0], studied: 0, planned: 0, attempted: 0, completed: 0, daysStudied: 0 }],
+    timeByDay: new Map(),
+    studied: 0,
+    planned: 0,
+    attempted: 0,
+    completed: 0,
+    daysStudied: 0,
+  });
+});

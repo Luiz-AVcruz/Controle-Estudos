@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Recebe falhas ao salvar no fechamento da janela.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

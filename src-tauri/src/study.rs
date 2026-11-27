@@ -1,0 +1,1017 @@
+use chrono::{DateTime, Local, NaiveDate};
+use serde::{Deserialize, Serialize};
+
+pub type Result<T> = std::result::Result<T, String>;
+type Id = u64;
+const MAX_SECONDS: u64 = 31 * 86400;
+const MAX_INITIAL_SECONDS: u64 = 86400;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Data {
+    next_id: Id,
+    subjects: Vec<Subject>,
+    goals: Vec<Goal>,
+    exercises: Vec<Exercise>,
+    planned: Vec<Planned>,
+    tasks: Vec<Task>,
+    sessions: Vec<Session>,
+    pub active: Option<Active>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Subject {
+    id: Id,
+    name: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Goal {
+    day: NaiveDate,
+    subject: Id,
+    minutes: u32,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Exercise {
+    id: Id,
+    subject: Id,
+    title: String,
+    done: Option<NaiveDate>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Planned {
+    day: NaiveDate,
+    exercise: Id,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Task {
+    id: Id,
+    day: NaiveDate,
+    title: String,
+    done: bool,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Session {
+    id: Id,
+    day: NaiveDate,
+    subject: Id,
+    attempts: Vec<Attempt>,
+    other: u64,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Attempt {
+    exercise: Id,
+    seconds: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Active {
+    session: Id,
+    attempt: Option<usize>,
+    pub started: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Action {
+    Subject {
+        name: String,
+    },
+    Goal {
+        day: NaiveDate,
+        subject: Id,
+        minutes: u32,
+    },
+    Task {
+        day: NaiveDate,
+        title: String,
+    },
+    ToggleTask {
+        id: Id,
+    },
+    DeleteTask {
+        id: Id,
+    },
+    Exercise {
+        day: NaiveDate,
+        subject: Id,
+        title: String,
+    },
+    PlanExercise {
+        day: NaiveDate,
+        id: Id,
+    },
+    UnplanExercise {
+        day: NaiveDate,
+        id: Id,
+    },
+    DeleteExercise {
+        day: NaiveDate,
+        id: Id,
+    },
+    ToggleExercise {
+        day: NaiveDate,
+        id: Id,
+    },
+    Start {
+        subject: Id,
+        #[serde(default)]
+        initial_seconds: u64,
+    },
+    DeleteSession {
+        id: Id,
+    },
+    Select {
+        exercise: Option<Id>,
+    },
+    Pause,
+    Resume,
+    Finish,
+    Recover {
+        seconds: u64,
+    },
+    Manual {
+        day: NaiveDate,
+        subject: Id,
+        seconds: u64,
+    },
+    Correction {
+        id: Id,
+        attempt: Option<usize>,
+        seconds: u64,
+    },
+}
+
+fn title(value: String) -> Result<String> {
+    let value = value.trim();
+    if value.is_empty() || value.chars().count() > 160 {
+        return Err("Use um título de 1 a 160 caracteres.".into());
+    }
+    Ok(value.into())
+}
+
+impl Data {
+    fn id(&mut self) -> Result<Id> {
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or("Limite de registros atingido.")?;
+        if self.next_id >= (1 << 53) {
+            return Err("Limite de registros atingido.".into());
+        }
+        Ok(self.next_id)
+    }
+
+    fn subject(&self, id: Id) -> Result<()> {
+        self.subjects
+            .iter()
+            .any(|s| s.id == id)
+            .then_some(())
+            .ok_or("Matéria não encontrada.".into())
+    }
+
+    fn add_session(&mut self, day: NaiveDate, subject: Id, other: u64) -> Result<Id> {
+        self.subject(subject)?;
+        let id = self.id()?;
+        self.sessions.push(Session {
+            id,
+            day,
+            subject,
+            attempts: vec![],
+            other,
+        });
+        Ok(id)
+    }
+
+    fn plan(&mut self, day: NaiveDate, exercise: Id) {
+        if !self
+            .planned
+            .iter()
+            .any(|p| p.day == day && p.exercise == exercise)
+        {
+            self.planned.push(Planned { day, exercise });
+        }
+    }
+
+    pub fn apply(
+        &mut self,
+        action: Action,
+        now: DateTime<Local>,
+        elapsed: Option<u64>,
+    ) -> Result<()> {
+        match action {
+            Action::Subject { name } => {
+                let name = title(name)?;
+                if self
+                    .subjects
+                    .iter()
+                    .any(|s| s.name.to_lowercase() == name.to_lowercase())
+                {
+                    return Err("Essa matéria já existe.".into());
+                }
+                let id = self.id()?;
+                self.subjects.push(Subject { id, name });
+            }
+            Action::Goal {
+                day,
+                subject,
+                minutes,
+            } => {
+                self.subject(subject)?;
+                if minutes > 1440 {
+                    return Err("Use uma meta de até 1.440 minutos.".into());
+                }
+                self.goals.retain(|g| g.day != day || g.subject != subject);
+                if minutes > 0 {
+                    self.goals.push(Goal {
+                        day,
+                        subject,
+                        minutes,
+                    });
+                }
+            }
+            Action::Task { day, title: value } => {
+                let title = title(value)?;
+                let id = self.id()?;
+                self.tasks.push(Task {
+                    id,
+                    day,
+                    title,
+                    done: false,
+                });
+            }
+            Action::ToggleTask { id } => {
+                let task = self
+                    .tasks
+                    .iter_mut()
+                    .find(|t| t.id == id)
+                    .ok_or("Afazer não encontrado.")?;
+                task.done = !task.done;
+            }
+            Action::DeleteTask { id } => self.tasks.retain(|task| task.id != id),
+            Action::Exercise {
+                day,
+                subject,
+                title: value,
+            } => {
+                self.subject(subject)?;
+                let title = title(value)?;
+                let id = self.id()?;
+                self.exercises.push(Exercise {
+                    id,
+                    subject,
+                    title,
+                    done: None,
+                });
+                self.plan(day, id);
+            }
+            Action::PlanExercise { day, id } => {
+                if !self.exercises.iter().any(|e| e.id == id) {
+                    return Err("Exercício não encontrado.".into());
+                }
+                self.plan(day, id);
+            }
+            Action::UnplanExercise { day, id } => self
+                .planned
+                .retain(|planned| planned.day != day || planned.exercise != id),
+            Action::DeleteExercise { day, id } => {
+                let Some(exercise) = self.exercises.iter().find(|exercise| exercise.id == id)
+                else {
+                    return Ok(());
+                };
+                if !self
+                    .planned
+                    .iter()
+                    .any(|planned| planned.day == day && planned.exercise == id)
+                {
+                    return Err("Exercício não planejado para esta data.".into());
+                }
+                if exercise.done.is_some()
+                    || self.sessions.iter().any(|session| {
+                        session
+                            .attempts
+                            .iter()
+                            .any(|attempt| attempt.exercise == id)
+                    })
+                    || self
+                        .planned
+                        .iter()
+                        .any(|planned| planned.exercise == id && planned.day != day)
+                {
+                    return Err(
+                        "O exercício tem conclusão, tentativas ou outros dias planejados.".into(),
+                    );
+                }
+                self.exercises.retain(|exercise| exercise.id != id);
+                self.planned
+                    .retain(|planned| planned.day != day || planned.exercise != id);
+            }
+            Action::ToggleExercise { day, id } => {
+                let e = self
+                    .exercises
+                    .iter_mut()
+                    .find(|e| e.id == id)
+                    .ok_or("Exercício não encontrado.")?;
+                e.done = if e.done.is_some() { None } else { Some(day) };
+            }
+            Action::Start {
+                subject,
+                initial_seconds,
+            } => {
+                if initial_seconds > MAX_INITIAL_SECONDS {
+                    return Err("O tempo inicial não pode passar de 24 horas.".into());
+                }
+                if self.active.is_some() {
+                    return Err("Já existe uma sessão aberta.".into());
+                }
+                let session = self.add_session(now.date_naive(), subject, initial_seconds)?;
+                self.active = Some(Active {
+                    session,
+                    attempt: None,
+                    started: Some(now.timestamp()),
+                });
+            }
+            Action::DeleteSession { id } => {
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.session == id)
+                {
+                    return Err("Finalize a sessão antes de excluí-la.".into());
+                }
+                let index = self
+                    .sessions
+                    .iter()
+                    .position(|session| session.id == id)
+                    .ok_or("Sessão não encontrada.")?;
+                self.sessions.remove(index);
+            }
+            Action::Select { exercise } => {
+                let active = self.active.as_mut().ok_or("Inicie uma sessão primeiro.")?;
+                let session = self
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.id == active.session)
+                    .unwrap();
+                let current = active.attempt.map(|index| session.attempts[index].exercise);
+                if exercise == current {
+                    return Ok(());
+                }
+                if let Some(id) = exercise {
+                    if !self
+                        .exercises
+                        .iter()
+                        .any(|e| e.id == id && e.subject == session.subject)
+                    {
+                        return Err("Escolha um exercício da matéria da sessão.".into());
+                    }
+                }
+                if active.started.is_some() {
+                    Self::credit(
+                        session,
+                        active.attempt,
+                        elapsed.ok_or("Recupere o trecho em aberto primeiro.")?,
+                    )?;
+                    active.started = Some(now.timestamp());
+                }
+                active.attempt = exercise.map(|id| {
+                    session.attempts.push(Attempt {
+                        exercise: id,
+                        seconds: 0,
+                    });
+                    session.attempts.len() - 1
+                });
+            }
+            Action::Pause | Action::Finish | Action::Recover { .. } => {
+                let active = self.active.as_mut().ok_or("Não há sessão aberta.")?;
+                if active.started.is_some() {
+                    let seconds = match action {
+                        Action::Recover { seconds } if elapsed.is_none() => seconds,
+                        Action::Recover { .. } => {
+                            return Err("A sessão ainda está em andamento.".into())
+                        }
+                        _ => elapsed.ok_or("Recupere o trecho em aberto primeiro.")?,
+                    };
+                    let session = self
+                        .sessions
+                        .iter_mut()
+                        .find(|s| s.id == active.session)
+                        .unwrap();
+                    Self::credit(session, active.attempt, seconds)?;
+                    active.started = None;
+                }
+                if matches!(action, Action::Finish) {
+                    self.active = None;
+                }
+            }
+            Action::Resume => {
+                let active = self.active.as_mut().ok_or("Não há sessão aberta.")?;
+                if active.started.is_some() {
+                    return Err("A sessão já está em andamento.".into());
+                }
+                active.started = Some(now.timestamp());
+            }
+            Action::Manual {
+                day,
+                subject,
+                seconds,
+            } => {
+                if seconds == 0 || seconds > MAX_SECONDS {
+                    return Err("Informe uma duração válida.".into());
+                }
+                self.add_session(day, subject, seconds)?;
+            }
+            Action::Correction {
+                id,
+                attempt,
+                seconds,
+            } => {
+                if self.active.as_ref().is_some_and(|a| a.session == id) {
+                    return Err("Finalize a sessão antes de corrigir o tempo.".into());
+                }
+                let session = self
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.id == id)
+                    .ok_or("Sessão não encontrada.")?;
+                if seconds > MAX_SECONDS {
+                    return Err("Informe uma duração válida.".into());
+                }
+                match attempt {
+                    Some(i) => {
+                        session
+                            .attempts
+                            .get_mut(i)
+                            .ok_or("Tentativa não encontrada.")?
+                            .seconds = seconds
+                    }
+                    None => {
+                        let exercises: u64 = session.attempts.iter().map(|a| a.seconds).sum();
+                        session.other = seconds.checked_sub(exercises).ok_or(
+                            "O total precisa cobrir as tentativas. Corrija os exercícios primeiro.",
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn credit(session: &mut Session, attempt: Option<usize>, seconds: u64) -> Result<()> {
+        let target = match attempt {
+            Some(i) => &mut session.attempts[i].seconds,
+            None => &mut session.other,
+        };
+        *target = target
+            .checked_add(seconds)
+            .filter(|s| *s <= MAX_SECONDS)
+            .ok_or("Duração acima do limite.")?;
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        use std::collections::HashSet;
+        let mut ids = HashSet::new();
+        let valid_ids = self
+            .subjects
+            .iter()
+            .map(|s| s.id)
+            .chain(self.tasks.iter().map(|t| t.id))
+            .chain(self.exercises.iter().map(|e| e.id))
+            .chain(self.sessions.iter().map(|s| s.id))
+            .all(|id| id > 0 && id <= self.next_id && ids.insert(id));
+        let valid = valid_ids
+            && self.next_id < (1 << 53)
+            && self.subjects.iter().all(|s| title(s.name.clone()).is_ok())
+            && self.tasks.iter().all(|t| title(t.title.clone()).is_ok())
+            && self
+                .goals
+                .iter()
+                .all(|g| g.minutes > 0 && g.minutes <= 1440 && self.subject(g.subject).is_ok())
+            && self
+                .exercises
+                .iter()
+                .all(|e| self.subject(e.subject).is_ok() && title(e.title.clone()).is_ok())
+            && self
+                .planned
+                .iter()
+                .all(|p| self.exercises.iter().any(|e| e.id == p.exercise))
+            && self.sessions.iter().all(|s| {
+                self.subject(s.subject).is_ok()
+                    && s.other <= MAX_SECONDS
+                    && s.attempts.iter().all(|a| {
+                        a.seconds <= MAX_SECONDS
+                            && self
+                                .exercises
+                                .iter()
+                                .any(|e| e.id == a.exercise && e.subject == s.subject)
+                    })
+            })
+            && self.active.as_ref().is_none_or(|a| {
+                self.sessions
+                    .iter()
+                    .any(|s| s.id == a.session && a.attempt.is_none_or(|i| i < s.attempts.len()))
+            });
+        valid
+            .then_some(())
+            .ok_or("Os dados do Horas estão inconsistentes.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+
+    #[test]
+    fn sessions_count_study_once_and_keep_attempts_across_days() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 23, 50, 0).unwrap();
+        let day = now.date_naive();
+        let tomorrow = day.succ_opt().unwrap();
+        let mut data = Data::default();
+        data.apply(
+            Action::Subject {
+                name: "Matemática".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Exercise {
+                day,
+                subject: 1,
+                title: "Exercício 1".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Exercise {
+                day,
+                subject: 1,
+                title: "Exercício 2".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 0,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert!(data
+            .apply(
+                Action::Start {
+                    subject: 1,
+                    initial_seconds: 0,
+                },
+                now,
+                Some(0)
+            )
+            .is_err());
+        data.apply(
+            Action::Select { exercise: Some(2) },
+            now + Duration::minutes(5),
+            Some(300),
+        )
+        .unwrap();
+        data.apply(Action::Pause, now + Duration::minutes(8), Some(180))
+            .unwrap();
+        data.apply(Action::Resume, now + Duration::minutes(13), None)
+            .unwrap();
+        data.apply(
+            Action::Select { exercise: Some(3) },
+            now + Duration::minutes(15),
+            Some(120),
+        )
+        .unwrap();
+        data.apply(Action::Finish, now + Duration::minutes(25), Some(600))
+            .unwrap();
+        assert_eq!(data.sessions[0].day, day);
+        assert_eq!(data.sessions[0].other, 300);
+        assert_eq!(data.sessions[0].attempts[0].seconds, 300);
+        assert_eq!(data.sessions[0].attempts[1].seconds, 600);
+
+        data.apply(
+            Action::Goal {
+                day,
+                subject: 1,
+                minutes: 45,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Manual {
+                day,
+                subject: 1,
+                seconds: 1500,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        let total: u64 = data
+            .sessions
+            .iter()
+            .map(|s| s.other + s.attempts.iter().map(|a| a.seconds).sum::<u64>())
+            .sum();
+        assert_eq!(total, 45 * 60);
+        assert!(data.exercises.iter().all(|e| e.done.is_none()));
+        assert!(data
+            .apply(
+                Action::Correction {
+                    id: 4,
+                    attempt: None,
+                    seconds: 800
+                },
+                now,
+                None
+            )
+            .is_err());
+        data.apply(
+            Action::Correction {
+                id: 4,
+                attempt: Some(0),
+                seconds: 200,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Correction {
+                id: 4,
+                attempt: None,
+                seconds: 1000,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(data.sessions[0].other, 200);
+
+        data.apply(
+            Action::PlanExercise {
+                day: tomorrow,
+                id: 2,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 0,
+            },
+            now + Duration::days(1),
+            None,
+        )
+        .unwrap();
+        data.apply(Action::Select { exercise: Some(2) }, now, Some(0))
+            .unwrap();
+        assert!(data.apply(Action::Finish, now, None).is_err());
+        data.apply(Action::Recover { seconds: 90 }, now, None)
+            .unwrap();
+        data.apply(Action::Finish, now, None).unwrap();
+        assert_eq!(data.sessions[2].attempts[0].seconds, 90);
+        assert_eq!(
+            data.sessions[2].attempts[0].exercise,
+            data.sessions[0].attempts[0].exercise
+        );
+        assert_eq!(data.planned.iter().filter(|p| p.exercise == 2).count(), 2);
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn unplanning_exercise_preserves_reuse_completion_and_session_history() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let tomorrow = day.succ_opt().unwrap();
+        let mut data = Data::default();
+        data.apply(
+            Action::Subject {
+                name: "Matemática".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Exercise {
+                day,
+                subject: 1,
+                title: "Exercício 1".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::PlanExercise {
+                day: tomorrow,
+                id: 2,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(Action::ToggleExercise { day, id: 2 }, now, None)
+            .unwrap();
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 0,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(Action::Select { exercise: Some(2) }, now, Some(0))
+            .unwrap();
+        data.apply(Action::Finish, now + Duration::minutes(1), Some(60))
+            .unwrap();
+
+        data.apply(Action::UnplanExercise { day, id: 2 }, now, None)
+            .unwrap();
+        data.apply(Action::UnplanExercise { day, id: 2 }, now, None)
+            .unwrap();
+
+        assert_eq!(data.planned.len(), 1);
+        assert_eq!(data.planned[0].day, tomorrow);
+        assert_eq!(data.exercises[0].done, Some(day));
+        assert_eq!(data.sessions[0].attempts[0].exercise, 2);
+        assert_eq!(data.sessions[0].attempts[0].seconds, 60);
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn deleting_task_is_idempotent_and_keeps_other_tasks() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let mut data = Data::default();
+        for title in ["Revisar notas", "Ler capítulo"] {
+            data.apply(
+                Action::Task {
+                    day,
+                    title: title.into(),
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        }
+        data.apply(Action::ToggleTask { id: 2 }, now, None).unwrap();
+
+        data.apply(Action::DeleteTask { id: 1 }, now, None).unwrap();
+        data.apply(Action::DeleteTask { id: 1 }, now, None).unwrap();
+
+        assert_eq!(data.tasks.len(), 1);
+        assert_eq!(data.tasks[0].id, 2);
+        assert_eq!(data.tasks[0].title, "Ler capítulo");
+        assert!(data.tasks[0].done);
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn deleting_exercise_requires_one_planned_day_and_no_history() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let tomorrow = day.succ_opt().unwrap();
+        let mut data = Data::default();
+        data.apply(
+            Action::Subject {
+                name: "Matemática".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        for title in [
+            "Exercício removível",
+            "Reaproveitado",
+            "Com tentativa",
+            "Concluído",
+        ] {
+            data.apply(
+                Action::Exercise {
+                    day,
+                    subject: 1,
+                    title: title.into(),
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        }
+
+        let missing_day = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::DeleteExercise {
+                    day: tomorrow,
+                    id: 2
+                },
+                now,
+                None
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), missing_day);
+
+        data.apply(Action::DeleteExercise { day, id: 2 }, now, None)
+            .unwrap();
+        data.apply(Action::DeleteExercise { day, id: 2 }, now, None)
+            .unwrap();
+        assert!(data.exercises.iter().all(|exercise| exercise.id != 2));
+        assert!(data.planned.iter().all(|planned| planned.exercise != 2));
+
+        data.apply(
+            Action::PlanExercise {
+                day: tomorrow,
+                id: 3,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        let planned_on_two_days = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(Action::DeleteExercise { day, id: 3 }, now, None)
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), planned_on_two_days);
+
+        data.apply(Action::ToggleExercise { day, id: 5 }, now, None)
+            .unwrap();
+        let completed = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(Action::DeleteExercise { day, id: 5 }, now, None)
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), completed);
+
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 0,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(Action::Select { exercise: Some(4) }, now, Some(0))
+            .unwrap();
+        assert_eq!(data.sessions[0].attempts[0].seconds, 0);
+        let active_attempt = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(Action::DeleteExercise { day, id: 4 }, now, Some(0))
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), active_attempt);
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn starting_with_initial_time_keeps_the_live_clock_at_now() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let mut data = Data::default();
+        data.apply(
+            Action::Subject {
+                name: "Matemática".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+
+        let before = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::Start {
+                    subject: 1,
+                    initial_seconds: MAX_INITIAL_SECONDS + 1,
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), before);
+
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: MAX_INITIAL_SECONDS,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(data.sessions[0].other, MAX_INITIAL_SECONDS);
+        assert_eq!(data.active.as_ref().unwrap().started, Some(now.timestamp()));
+
+        data.apply(Action::Pause, now + Duration::minutes(1), Some(60))
+            .unwrap();
+        assert_eq!(data.sessions[0].other, MAX_INITIAL_SECONDS + 60);
+        data.validate().unwrap();
+
+        let mut legacy = Data::default();
+        legacy
+            .apply(
+                Action::Subject {
+                    name: "Matemática".into(),
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        let action: Action = serde_json::from_str(r#"{"type":"start","subject":1}"#).unwrap();
+        legacy.apply(action, now, None).unwrap();
+        assert_eq!(legacy.sessions[0].other, 0);
+        assert_eq!(
+            legacy.active.as_ref().unwrap().started,
+            Some(now.timestamp())
+        );
+    }
+
+    #[test]
+    fn deleting_ended_session_removes_its_attempts_and_protects_active_sessions() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let mut data = Data::default();
+        data.apply(
+            Action::Subject {
+                name: "Matemática".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Exercise {
+                day,
+                subject: 1,
+                title: "Exercício 1".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 20,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(Action::Select { exercise: Some(2) }, now, Some(0))
+            .unwrap();
+
+        let running = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(Action::DeleteSession { id: 3 }, now, Some(0))
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), running);
+
+        data.apply(Action::Pause, now + Duration::seconds(10), Some(10))
+            .unwrap();
+        let paused = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(Action::DeleteSession { id: 3 }, now, None)
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), paused);
+
+        data.apply(Action::Resume, now + Duration::minutes(1), None)
+            .unwrap();
+        data.apply(Action::Finish, now + Duration::minutes(2), Some(30))
+            .unwrap();
+        data.apply(
+            Action::Manual {
+                day,
+                subject: 1,
+                seconds: 120,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(data.sessions[0].attempts[0].seconds, 40);
+        assert_eq!(data.sessions.len(), 2);
+
+        data.apply(Action::DeleteSession { id: 3 }, now, None)
+            .unwrap();
+
+        assert_eq!(data.sessions.len(), 1);
+        assert_eq!(data.sessions[0].id, 4);
+        assert_eq!(data.sessions[0].other, 120);
+        assert!(data.sessions[0].attempts.is_empty());
+        assert_eq!(data.exercises[0].id, 2);
+        data.validate().unwrap();
+    }
+}

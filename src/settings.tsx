@@ -1,0 +1,119 @@
+export type Theme = 'light' | 'dark' | 'system';
+
+const themes = { light: 'Claro', dark: 'Escuro', system: 'Seguir o sistema' } satisfies Record<Theme, string>;
+
+export function readPreference(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function Settings({
+  theme,
+  setTheme,
+  debug,
+  setDebug,
+  running,
+  timerState,
+  sessions,
+  subjects,
+  exercises,
+  backup,
+  restore,
+}: {
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  debug: boolean;
+  setDebug: (enabled: boolean) => void;
+  running: boolean;
+  timerState: string;
+  sessions: number;
+  subjects: number;
+  exercises: number;
+  backup: () => void;
+  restore: () => void;
+}) {
+  return (
+    <section className="settings-view" aria-labelledby="settings-title">
+      <header className="period-heading">
+        <h2 id="settings-title" className="period-title">
+          Configurações
+        </h2>
+      </header>
+      <div className="settings-sections">
+        <section className="surface" aria-labelledby="appearance-title">
+          <h3 id="appearance-title">Aparência</h3>
+          <div className="setting-row">
+            <label htmlFor="theme">Tema</label>
+            <select id="theme" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+              {Object.entries(themes).map(([value, label]) => (
+                <option value={value} key={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </section>
+        <section className="surface" aria-labelledby="data-title">
+          <h3 id="data-title">Dados</h3>
+          <div className="setting-row">
+            <div>
+              <strong>Backup do estudo</strong>
+              <p className="muted">
+                Arquivos salvos em <code>~/Misc/Backups/Horas/</code>.
+              </p>
+            </div>
+            <button type="button" onClick={backup}>
+              Criar backup
+            </button>
+          </div>
+          <div className="setting-row">
+            <div>
+              <strong>Restaurar dados</strong>
+              <p className="muted">
+                {running
+                  ? 'Pause a sessão antes de restaurar.'
+                  : 'O Horas guarda uma cópia dos dados atuais antes de restaurar.'}
+              </p>
+            </div>
+            <button type="button" onClick={restore} disabled={running}>
+              Restaurar backup
+            </button>
+          </div>
+        </section>
+        <section className="surface" aria-labelledby="advanced-title">
+          <h3 id="advanced-title">Avançado</h3>
+          <label className="setting-row debug-option">
+            <strong>Modo de depuração</strong>
+            <input type="checkbox" checked={debug} onChange={(e) => setDebug(e.target.checked)} />
+          </label>
+          {debug && (
+            <div className="diagnostics">
+              <h4>Diagnóstico dos dados carregados</h4>
+              <dl>
+                <div>
+                  <dt>Cronômetro</dt>
+                  <dd>{timerState}</dd>
+                </div>
+                <div>
+                  <dt>Matérias</dt>
+                  <dd>{subjects}</dd>
+                </div>
+                <div>
+                  <dt>Sessões</dt>
+                  <dd>{sessions}</dd>
+                </div>
+                <div>
+                  <dt>Exercícios</dt>
+                  <dd>{exercises}</dd>
+                </div>
+              </dl>
+            </div>
+          )}
+        </section>
+      </div>
+    </section>
+  );
+}

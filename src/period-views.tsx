@@ -1,0 +1,663 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
+import {
+  MAX_DAY,
+  MIN_DAY,
+  asUTC,
+  calendarActivity,
+  calendarWeeks,
+  clampDay,
+  dayLabel,
+  dayStudy,
+  duration,
+  fullDayLabel,
+  monthLabel,
+  parseDayLabel,
+  periodBuckets,
+  periodRange,
+  rangeLabel,
+  shift,
+  shiftMonth,
+  startOfMonth,
+  startOfWeek,
+  studyReport,
+  subjectStudy,
+  sum,
+} from './study';
+import type { Data, Day, Period } from './study';
+import './periods.css';
+
+const weekdays = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+const fullWeekdays = [
+  'Segunda-feira',
+  'Terça-feira',
+  'Quarta-feira',
+  'Quinta-feira',
+  'Sexta-feira',
+  'Sábado',
+  'Domingo',
+];
+const dayNumber = (day: Day) => asUTC(day).getUTCDate();
+
+function compactTime(seconds: number) {
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours}h${String(rest).padStart(2, '0')}` : `${hours} h`;
+}
+
+function PeriodNavigation({
+  date,
+  period,
+  today,
+  onChange,
+}: {
+  date: Day;
+  period: Period;
+  today: Day;
+  onChange: (day: Day) => void;
+}) {
+  const { start, end } = periodRange(date, period);
+  const month = period === 'month';
+  function move(amount: number) {
+    onChange(clampDay(month ? shiftMonth(date, amount) : shift(date, amount * 7)));
+  }
+  return (
+    <div className="period-navigation" role="group" aria-label="Navegar por período">
+      <button
+        type="button"
+        aria-label={month ? 'Mês anterior' : 'Semana anterior'}
+        disabled={start <= MIN_DAY}
+        onClick={() => move(-1)}
+      >
+        ←
+      </button>
+      <button
+        type="button"
+        aria-label={month ? 'Próximo mês' : 'Próxima semana'}
+        disabled={end > MAX_DAY}
+        onClick={() => move(1)}
+      >
+        →
+      </button>
+      <button type="button" className="period-current" onClick={() => onChange(today)}>
+        {month ? 'Mês atual' : 'Semana atual'}
+      </button>
+    </div>
+  );
+}
+
+type PeriodViewProps = { data: Data; selected: Day; today: Day; live: number };
+
+export function Calendar({
+  data,
+  selected,
+  today,
+  live,
+  destination,
+  openDay,
+}: PeriodViewProps & {
+  destination: 'plan' | 'history';
+  openDay: (day: Day) => void;
+}) {
+  const [month, setMonth] = useState(() => startOfMonth(selected));
+  const [focused, setFocused] = useState(selected);
+  const [previewDay, setPreviewDay] = useState(selected);
+  const title = useRef<HTMLHeadingElement>(null);
+  const grid = useRef<HTMLTableElement>(null);
+  const moveFocus = useRef(false);
+  const weeks = calendarWeeks(month);
+  const range = { start: weeks[0][0], end: shift(weeks[weeks.length - 1][6], 1) };
+  const { timeByDay, plannedDays } = calendarActivity(data, range, live);
+
+  useLayoutEffect(() => {
+    title.current?.focus({ preventScroll: true });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    grid.current?.querySelector<HTMLButtonElement>(`[data-day="${focused}"]`)?.focus();
+  }, [focused, month]);
+
+  function showDate(day: Day) {
+    setMonth(startOfMonth(day));
+    setFocused(day);
+    setPreviewDay(day);
+  }
+
+  function jumpToDate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const field = event.currentTarget.elements.namedItem('date') as HTMLInputElement;
+    const day = parseDayLabel(field.value);
+    if (!day) {
+      field.setCustomValidity('Use uma data válida no formato DD/MM/AAAA.');
+      field.reportValidity();
+      return;
+    }
+    showDate(day);
+    field.value = '';
+  }
+
+  function onDayKey(event: KeyboardEvent<HTMLButtonElement>, day: Day) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    let next: Day;
+    switch (event.key) {
+      case 'ArrowLeft':
+        next = shift(day, -1);
+        break;
+      case 'ArrowRight':
+        next = shift(day, 1);
+        break;
+      case 'ArrowUp':
+        next = shift(day, -7);
+        break;
+      case 'ArrowDown':
+        next = shift(day, 7);
+        break;
+      case 'Home':
+        next = startOfWeek(day);
+        break;
+      case 'End':
+        next = shift(startOfWeek(day), 6);
+        break;
+      case 'PageUp':
+        next = shiftMonth(day, -1);
+        break;
+      case 'PageDown':
+        next = shiftMonth(day, 1);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    next = clampDay(next);
+    if (next === day) return;
+    moveFocus.current = true;
+    showDate(next);
+  }
+
+  return (
+    <div className="calendar-layout">
+      <section className="period-view" aria-labelledby="calendar-title">
+        <header className="period-heading calendar-heading">
+          <h2 id="calendar-title" className="period-title" aria-live="polite" ref={title} tabIndex={-1}>
+            {monthLabel(month)}
+          </h2>
+          <PeriodNavigation date={month} period="month" today={today} onChange={showDate} />
+        </header>
+        <table
+          className="calendar-grid"
+          role="grid"
+          aria-labelledby="calendar-title"
+          aria-describedby="calendar-key"
+          ref={grid}
+        >
+          <thead>
+            <tr>
+              {weekdays.map((label, i) => (
+                <th key={label} scope="col" aria-label={fullWeekdays[i]}>
+                  {label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {weeks.map((week) => (
+              <tr key={week[0]}>
+                {week.map((day, column) => {
+                  const seconds = timeByDay.get(day) ?? 0;
+                  const planned = plannedDays.has(day);
+                  const current = day === today;
+                  const unavailable = day < MIN_DAY || day > MAX_DAY;
+                  const description = [
+                    `${fullWeekdays[column]}, ${dayLabel(day)}`,
+                    seconds > 0 ? `Tempo estudado ${duration(seconds)}` : '',
+                    planned ? 'Atividade planejada' : '',
+                  ]
+                    .filter(Boolean)
+                    .join('. ');
+                  return (
+                    <td
+                      key={day}
+                      aria-selected={day === previewDay}
+                      data-outside={startOfMonth(day) !== month || undefined}
+                    >
+                      <button
+                        className="calendar-day"
+                        type="button"
+                        data-day={day}
+                        tabIndex={day === focused ? 0 : -1}
+                        aria-label={description}
+                        aria-current={current ? 'date' : undefined}
+                        title={description}
+                        disabled={unavailable}
+                        onFocus={() => setFocused(day)}
+                        onKeyDown={(event) => onDayKey(event, day)}
+                        onClick={() => setPreviewDay(day)}
+                      >
+                        <span className="calendar-date" aria-hidden="true">
+                          {dayNumber(day)}
+                        </span>
+                        {planned && <span className="plan-mark" aria-hidden="true" />}
+                        {seconds > 0 && (
+                          <span className="calendar-duration" aria-hidden="true">
+                            {compactTime(seconds)}
+                          </span>
+                        )}
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="calendar-key" id="calendar-key">
+          <span>
+            <span className="plan-mark" aria-hidden="true" /> Atividade planejada
+          </span>
+          <span>Durações indicam tempo estudado</span>
+        </p>
+        <form className="calendar-jump" onSubmit={jumpToDate}>
+          <label htmlFor="calendar-date-entry">Ir para uma data</label>
+          <div className="inline">
+            <input
+              id="calendar-date-entry"
+              name="date"
+              placeholder="DD/MM/AAAA"
+              size={12}
+              maxLength={10}
+              required
+              onInput={(event) => event.currentTarget.setCustomValidity('')}
+            />
+            <button>Ver data</button>
+          </div>
+        </form>
+      </section>
+      <div className="calendar-side">
+        <CalendarPreview
+          data={data}
+          day={previewDay}
+          live={live}
+          open={() => openDay(previewDay)}
+          openLabel={destination === 'plan' ? 'Abrir Estudo neste dia' : 'Abrir histórico do dia'}
+        />
+      </div>
+    </div>
+  );
+}
+
+function CalendarPreview({
+  data,
+  day,
+  live,
+  open,
+  openLabel,
+}: {
+  data: Data;
+  day: Day;
+  live: number;
+  open: () => void;
+  openLabel: string;
+}) {
+  const { goals, exercises, tasks, studyTime, goalTime, timeBySubject } = dayStudy(data, day, live);
+  const subjects = data.subjects.filter(
+    (subject) => timeBySubject.has(subject.id) || goals.some((goal) => goal.subject === subject.id),
+  );
+  const items = [
+    ...exercises.map((exercise) => ({
+      key: `exercise-${exercise.id}`,
+      title: exercise.title,
+      group: data.subjects.find((subject) => subject.id === exercise.subject)?.name,
+      done: !!exercise.done,
+    })),
+    ...tasks.map((task) => ({ key: `task-${task.id}`, title: task.title, group: undefined, done: task.done })),
+  ];
+
+  return (
+    <section className="calendar-preview" aria-labelledby="preview-date">
+      <header className="preview-header">
+        <p>Resumo do dia</p>
+        <h3 id="preview-date" aria-live="polite">
+          <time dateTime={day}>{fullDayLabel(day)}</time>
+        </h3>
+      </header>
+      <dl className="preview-totals">
+        <div>
+          <dt>Estudado</dt>
+          <dd className="figures">{duration(studyTime)}</dd>
+        </div>
+        <div>
+          <dt>Meta do dia</dt>
+          <dd className={goalTime ? 'figures' : 'muted'}>{goalTime ? duration(goalTime) : 'Sem meta'}</dd>
+        </div>
+      </dl>
+      {!subjects.length && !items.length && <p className="muted">Nenhum estudo ou item planejado.</p>}
+      {subjects.length > 0 && (
+        <ul className="preview-items" role="list" aria-label="Matérias do dia">
+          {subjects.map((subject) => {
+            const goal = goals.find((entry) => entry.subject === subject.id);
+            return (
+              <li key={subject.id}>
+                <span>
+                  {subject.name}
+                  {goal && <small>Meta de {duration(goal.minutes * 60)}</small>}
+                </span>
+                <strong className="figures">{duration(timeBySubject.get(subject.id) ?? 0)}</strong>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {items.length > 0 && (
+        <ul className="preview-items preview-checklist" role="list" aria-label="Exercícios e afazeres">
+          {items.map((item) => (
+            <li key={item.key}>
+              <span
+                className="preview-check"
+                aria-label={item.done ? 'Concluído' : 'Pendente'}
+                role="img"
+                data-done={item.done}
+              >
+                {item.done ? '✓' : ''}
+              </span>
+              <span>
+                {item.title}
+                <small>{item.group ?? 'Afazer'}</small>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" className="primary preview-open" onClick={open}>
+        {openLabel}
+      </button>
+    </section>
+  );
+}
+
+function StudyChart({
+  range,
+  period,
+  timeByDay,
+}: {
+  range: ReturnType<typeof periodRange>;
+  period: Period;
+  timeByDay: Map<Day, number>;
+}) {
+  const days = [...timeByDay];
+  const bars = periodBuckets(range, period).map((bucket, i) => {
+    const last = shift(bucket.end, -1);
+    const firstNumber = dayNumber(bucket.start);
+    return {
+      ...bucket,
+      label:
+        period === 'week'
+          ? `${weekdays[i]} ${firstNumber}`
+          : bucket.start === last
+            ? String(firstNumber)
+            : `${firstNumber}–${dayNumber(last)}`,
+      seconds: sum(days.filter(([day]) => bucket.start <= day && day < bucket.end).map(([, time]) => time)),
+    };
+  });
+  const maximum = Math.max(...bars.map((bar) => bar.seconds));
+  const step = maximum >= 3600 ? 1800 : maximum >= 600 ? 300 : maximum >= 60 ? 60 : 15;
+  const ceiling = Math.ceil(maximum / (2 * step)) * 2 * step;
+  return (
+    <figure className="study-chart" aria-labelledby="chart-title">
+      <figcaption>
+        <h3 id="chart-title">{period === 'week' ? 'Estudo por dia' : 'Estudo por semana'}</h3>
+      </figcaption>
+      {maximum ? (
+        <div className="chart-frame">
+          <div className="chart-axis" aria-hidden="true">
+            <span>{compactTime(ceiling)}</span>
+            <span>{compactTime(ceiling / 2)}</span>
+            <span>0</span>
+          </div>
+          <ol className="chart-bars" role="list">
+            {bars.map((bar) => {
+              const dates = period === 'week' ? dayLabel(bar.start, true) : rangeLabel(bar);
+              const exact = `${dates}. ${duration(bar.seconds)} estudados.`;
+              return (
+                <li key={bar.start} title={exact}>
+                  <span className="chart-track" aria-hidden="true">
+                    <span
+                      className="chart-fill"
+                      style={{ '--bar-size': `${(100 * bar.seconds) / ceiling}%` } as CSSProperties}
+                    />
+                  </span>
+                  <span className="chart-period" aria-hidden="true">
+                    {bar.label}
+                  </span>
+                  <span className="chart-value" aria-hidden="true">
+                    {bar.seconds ? compactTime(bar.seconds) : '—'}
+                  </span>
+                  <span className="sr-only">{exact}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      ) : (
+        <p className="muted">Nenhum estudo registrado no período.</p>
+      )}
+    </figure>
+  );
+}
+
+export function Tracking({
+  data,
+  selected,
+  today,
+  live,
+  openHistory,
+}: PeriodViewProps & {
+  openHistory: (day: Day) => void;
+}) {
+  const [period, setPeriod] = useState<Period>('week');
+  const [anchor, setAnchor] = useState(selected);
+  const [subjectId, setSubjectId] = useState<number>();
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const comparisonHeading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = useRef(false);
+  const range = periodRange(anchor, period);
+  const report = studyReport(data, range, live, subjectId);
+  const subject = data.subjects.find((s) => s.id === subjectId);
+  const detail = subject && subjectStudy(data, range, subject.id, live);
+  const exerciseNames = new Map(data.exercises.map((e) => [e.id, e.title]));
+
+  useLayoutEffect(() => {
+    if (!focusHeading.current) return;
+    focusHeading.current = false;
+    (subjectId === undefined ? comparisonHeading : detailHeading).current?.focus();
+  }, [subjectId]);
+
+  function showSubject(id?: number) {
+    focusHeading.current = true;
+    setSubjectId(id);
+  }
+
+  return (
+    <section className="period-view tracking" aria-labelledby="tracking-title">
+      <header className="period-heading tracking-heading">
+        <h2 id="tracking-title" className="period-title" aria-live="polite">
+          {period === 'week' ? rangeLabel(range) : monthLabel(anchor)}
+        </h2>
+        <div className="between tracking-tools">
+          <div className="period-choice" role="group" aria-label="Intervalo do acompanhamento">
+            <button type="button" aria-pressed={period === 'week'} onClick={() => setPeriod('week')}>
+              Semana
+            </button>
+            <button type="button" aria-pressed={period === 'month'} onClick={() => setPeriod('month')}>
+              Mês
+            </button>
+          </div>
+          <PeriodNavigation date={anchor} period={period} today={today} onChange={setAnchor} />
+        </div>
+      </header>
+      {subject && detail ? (
+        <>
+          <div className="between report-heading">
+            <h3 ref={detailHeading} tabIndex={-1}>
+              {subject.name}
+            </h3>
+            <button type="button" onClick={() => showSubject()}>
+              Comparar matérias
+            </button>
+          </div>
+          <dl className="report-totals">
+            <div className="report-time">
+              <dt>Tempo estudado</dt>
+              <dd>{duration(report.studied)}</dd>
+            </div>
+            <div>
+              <dt>Tempo planejado</dt>
+              <dd>{report.planned ? duration(report.planned) : 'Sem meta'}</dd>
+            </div>
+            <div>
+              <dt>Dias de estudo</dt>
+              <dd>{report.daysStudied}</dd>
+            </div>
+            <div>
+              <dt>Exercícios tentados</dt>
+              <dd>{report.attempted}</dd>
+            </div>
+            <div>
+              <dt>Exercícios concluídos</dt>
+              <dd>{report.completed}</dd>
+            </div>
+          </dl>
+          <StudyChart range={range} period={period} timeByDay={report.timeByDay} />
+          <section className="subject-report" aria-labelledby="exercise-totals-title">
+            <h3 id="exercise-totals-title">Tempo por exercício</h3>
+            {detail.exercises.length ? (
+              <ul className="report-lines">
+                {detail.exercises.map((e) => (
+                  <li className="between" key={e.id}>
+                    <span>
+                      {e.title}
+                      {e.completed && <small>Concluído no período</small>}
+                    </span>
+                    <strong className="figures">{duration(e.seconds)}</strong>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">Nenhum exercício com tempo ou conclusão no período.</p>
+            )}
+          </section>
+          <section className="subject-report" aria-labelledby="report-sessions-title">
+            <h3 id="report-sessions-title">Sessões por dia</h3>
+            {!detail.days.length && <p className="muted">Nenhuma sessão registrada no período.</p>}
+            {detail.days.map(([day, sessions]) => (
+              <section className="report-day" key={day} aria-labelledby={`report-${day}`}>
+                <div className="between">
+                  <h4 id={`report-${day}`}>
+                    <time dateTime={day}>{dayLabel(day, true)}</time>
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => openHistory(day)}
+                    aria-label={`Abrir Histórico de ${dayLabel(day)}`}
+                  >
+                    Abrir Histórico
+                  </button>
+                </div>
+                {[...sessions].reverse().map((session) => (
+                  <details className="session" key={session.id}>
+                    <summary className="entry-summary">
+                      <span>{session.id === data.active?.session ? 'Sessão aberta' : 'Sessão'}</span>
+                      <strong className="figures">
+                        {duration(session.other + sum(session.attempts.map((a) => a.seconds)))}
+                      </strong>
+                    </summary>
+                    <ul className="report-lines session-breakdown">
+                      <li className="between">
+                        <span>Sem exercício</span>
+                        <span className="figures">{duration(session.other)}</span>
+                      </li>
+                      {session.attempts.map((attempt, i) => (
+                        <li className="between" key={i}>
+                          <span>
+                            {exerciseNames.get(attempt.exercise)} <small>Tentativa {i + 1}</small>
+                          </span>
+                          <span className="figures">{duration(attempt.seconds)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ))}
+              </section>
+            ))}
+          </section>
+        </>
+      ) : (
+        <section className="subject-report" aria-labelledby="subjects-title">
+          <h3 id="subjects-title" ref={comparisonHeading} tabIndex={-1}>
+            Comparar matérias
+          </h3>
+          {report.subjects.length ? (
+            <table className="subject-totals" role="table" aria-labelledby="subjects-title">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col">Matéria</th>
+                  <th scope="col">Estudado</th>
+                  <th scope="col">Meta</th>
+                  <th scope="col">Dias de estudo</th>
+                  <th scope="col">Exercícios</th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                {report.subjects.map((row) => (
+                  <tr role="row" key={row.id}>
+                    <th scope="row" role="rowheader">
+                      <button type="button" className="report-subject" onClick={() => showSubject(row.id)}>
+                        {row.name}
+                        <span aria-hidden="true"> ›</span>
+                      </button>
+                    </th>
+                    <td role="cell">
+                      <span className="metric-label" aria-hidden="true">
+                        Estudado
+                      </span>
+                      <strong className="figures">{duration(row.studied)}</strong>
+                    </td>
+                    <td role="cell">
+                      <span className="metric-label" aria-hidden="true">
+                        Meta
+                      </span>
+                      {row.planned ? duration(row.planned) : 'Sem meta'}
+                    </td>
+                    <td role="cell">
+                      <span className="metric-label" aria-hidden="true">
+                        Dias de estudo
+                      </span>
+                      {row.daysStudied}
+                    </td>
+                    <td role="cell">
+                      <span className="metric-label" aria-hidden="true">
+                        Exercícios
+                      </span>
+                      <span>
+                        {row.attempted} {row.attempted === 1 ? 'tentado' : 'tentados'}
+                      </span>
+                      <small>
+                        {row.completed} {row.completed === 1 ? 'concluído' : 'concluídos'}
+                      </small>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="muted">Adicione uma matéria na tela Estudo para começar o acompanhamento.</p>
+          )}
+        </section>
+      )}
+    </section>
+  );
+}
