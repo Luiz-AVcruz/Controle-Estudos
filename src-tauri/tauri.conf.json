@@ -17,7 +17,7 @@
   "bundle": {
     "active": true,
     "targets": ["deb"],
-    "icon": ["icons/icon.png"],
-    "linux": { "deb": { "depends": ["sqlite3"] } }
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": { "signingIdentity": "-" }
   }
 }
