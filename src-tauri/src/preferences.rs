@@ -53,11 +53,35 @@ struct Reminder {
     enabled: bool,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ReminderKind {
     Study,
     Goals,
+}
+
+impl Reminder {
+    fn same_schedule(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.kind == other.kind
+            && self.time == other.time
+            && self.weekdays == other.weekdays
+    }
+}
+
+impl Saved {
+    fn replace_preferences(&mut self, preferences: Preferences) {
+        self.delivered.retain(|id, _| {
+            self.preferences.reminders.iter().any(|previous| {
+                previous.id == *id
+                    && preferences
+                        .reminders
+                        .iter()
+                        .any(|reminder| previous.same_schedule(reminder))
+            })
+        });
+        self.preferences = preferences;
+    }
 }
 
 impl Preferences {
@@ -170,13 +194,7 @@ pub(crate) fn save_preferences(
             })?;
         }
         let mut saved = file.saved.clone();
-        saved.preferences = preferences.clone();
-        saved.delivered.retain(|id, _| {
-            preferences
-                .reminders
-                .iter()
-                .any(|reminder| reminder.id == *id)
-        });
+        saved.replace_preferences(preferences.clone());
         write(&file.path, &saved)?;
         file.saved = saved;
         Ok(())
@@ -254,21 +272,39 @@ fn due(saved: &Saved, now: DateTime<Local>) -> Vec<Reminder> {
         .collect()
 }
 
-fn entered_minute(previous: i64, current: i64) -> bool {
-    (1..=5).contains(&(current - previous)) && previous.div_euclid(60) != current.div_euclid(60)
+fn next_delivery(previous: i64, current: i64, retry_at: Option<i64>) -> Option<i64> {
+    if !(1..=5).contains(&(current - previous)) {
+        None
+    } else if previous.div_euclid(60) != current.div_euclid(60) {
+        Some(current)
+    } else {
+        retry_at
+    }
 }
 
 pub(crate) fn schedule(app: AppHandle) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
     thread::spawn(move || {
         let mut previous = Local::now().timestamp();
+        let mut retry_at = None;
         loop {
             thread::sleep(Duration::from_secs(1));
             let now = Local::now();
-            let entered = entered_minute(previous, now.timestamp());
+            retry_at = next_delivery(previous, now.timestamp(), retry_at);
             previous = now.timestamp();
-            if entered {
+            if retry_at.is_some_and(|at| at <= previous) {
+                retry_at = None;
                 if let Err(error) = deliver(&app, now) {
                     eprintln!("{error}");
+                    previous = Local::now().timestamp();
+                    let retry = previous + 5;
+                    if previous >= now.timestamp()
+                        && retry.div_euclid(60) == now.timestamp().div_euclid(60)
+                    {
+                        retry_at = Some(retry);
+                    }
                 }
             }
         }
@@ -277,23 +313,8 @@ pub(crate) fn schedule(app: AppHandle) {
 
 fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
     let state = app.state::<PreferencesState>();
-    let reminders = {
-        let mut file = state.0.lock().map_err(|_| "Configurações indisponíveis.")?;
-        let reminders = due(&file.saved, now);
-        if reminders.is_empty() {
-            return Ok(());
-        }
-        let mut saved = file.saved.clone();
-        for reminder in &reminders {
-            saved.delivered.insert(reminder.id, now.date_naive());
-        }
-        write(&file.path, &saved)?;
-        file.saved = saved;
-        reminders
-    };
-    let mut failure = None;
-    for reminder in reminders {
-        let result = match reminder.kind {
+    send_due(&state, now, |reminder| {
+        match reminder.kind {
             ReminderKind::Study => {
                 notify("Hora de estudar", "Abra o Horas para começar uma sessão.")
             }
@@ -305,7 +326,7 @@ fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
                     store.data.pending_goals(now.date_naive(), live)
                 };
                 if goals.is_empty() {
-                    continue;
+                    return Ok(());
                 }
                 let body = goals
                     .iter()
@@ -321,9 +342,42 @@ fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
                     .join("\n");
                 notify("Metas pendentes", &body)
             }
-        };
-        if let Err(error) = result {
+        }
+    })
+}
+
+fn send_due(
+    state: &PreferencesState,
+    now: DateTime<Local>,
+    mut send: impl FnMut(&Reminder) -> Result<()>,
+) -> Result<()> {
+    let reminders = due(
+        &state
+            .0
+            .lock()
+            .map_err(|_| "Configurações indisponíveis.")?
+            .saved,
+        now,
+    );
+    let mut failure = None;
+    for reminder in reminders {
+        if let Err(error) = send(&reminder) {
             failure = Some(error);
+            continue;
+        }
+        let mut file = state.0.lock().map_err(|_| "Configurações indisponíveis.")?;
+        if file
+            .saved
+            .preferences
+            .reminders
+            .iter()
+            .any(|current| current.same_schedule(&reminder))
+        {
+            // Evita repetir nesta execução mesmo se a gravação falhar.
+            file.saved.delivered.insert(reminder.id, now.date_naive());
+            if let Err(error) = write(&file.path, &file.saved) {
+                failure = Some(error);
+            }
         }
     }
     failure.map_or(Ok(()), Err)
@@ -354,9 +408,76 @@ mod tests {
 
     #[test]
     fn scheduler_only_considers_the_minute_just_entered() {
-        assert!(entered_minute(59, 61));
-        assert!(!entered_minute(61, 62));
-        assert!(!entered_minute(59, 75));
-        assert!(!entered_minute(61, 59));
+        assert_eq!(next_delivery(59, 61, None), Some(61));
+        assert_eq!(next_delivery(61, 62, None), None);
+        assert_eq!(next_delivery(61, 62, Some(66)), Some(66));
+        assert_eq!(next_delivery(65, 66, Some(66)), Some(66));
+        assert_eq!(next_delivery(61, 75, Some(66)), None);
+        assert_eq!(next_delivery(61, 59, Some(66)), None);
+        assert_eq!(next_delivery(119, 120, Some(119)), Some(120));
+    }
+
+    #[test]
+    fn failed_notification_can_retry_without_repeating_a_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferencias.json");
+        let saved = serde_json::from_str(
+            r#"{"reminders":[
+            {"id":1,"kind":"study","time":"18:30","weekdays":[1],"enabled":true},
+            {"id":2,"kind":"goals","time":"18:30","weekdays":[1],"enabled":true}
+        ]}"#,
+        )
+        .unwrap();
+        write(&path, &saved).unwrap();
+        let state = PreferencesState::open(path.clone());
+        let day = Local
+            .with_ymd_and_hms(2026, 12, 7, 18, 30, 0)
+            .single()
+            .unwrap();
+        assert!(send_due(&state, day, |reminder| {
+            if reminder.id == 1 {
+                Err("Serviço indisponível.".into())
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+        assert_eq!(
+            due(&PreferencesState::read(&path).unwrap(), day)
+                .iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>(),
+            [1]
+        );
+        send_due(&state, day, |reminder| {
+            assert_eq!(reminder.id, 1);
+            Ok(())
+        })
+        .unwrap();
+        assert!(due(&PreferencesState::read(&path).unwrap(), day).is_empty());
+    }
+
+    #[test]
+    fn replacing_a_reminder_does_not_inherit_its_previous_delivery() {
+        let mut saved: Saved = serde_json::from_str(
+            r#"{"reminders":[
+            {"id":1,"kind":"study","time":"09:00","weekdays":[1],"enabled":true},
+            {"id":2,"kind":"study","time":"18:30","weekdays":[1],"enabled":true}
+        ],"delivered":{"1":"2026-12-07","2":"2026-12-07"}}"#,
+        )
+        .unwrap();
+        let mut prefs = saved.preferences.clone();
+        prefs.reminders[0].enabled = false;
+        prefs.reminders[1].kind = ReminderKind::Goals;
+        saved.replace_preferences(prefs);
+        let day = Local
+            .with_ymd_and_hms(2026, 12, 7, 18, 30, 0)
+            .single()
+            .unwrap();
+        assert!(saved.delivered.contains_key(&1));
+        assert_eq!(
+            due(&saved, day).iter().map(|r| r.id).collect::<Vec<_>>(),
+            [2]
+        );
     }
 }
