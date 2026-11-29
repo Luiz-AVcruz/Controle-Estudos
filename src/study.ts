@@ -2,7 +2,7 @@ export type Day = string;
 export type Subject = { id: number; name: string };
 type Exercise = { id: number; subject: number; title: string; done: Day | null };
 type Attempt = { exercise: number; seconds: number };
-export type Session = { id: number; day: Day; subject: number; attempts: Attempt[]; other: number };
+export type Session = { id: number; day: Day; subject: number; attempts: Attempt[]; other: number; note?: string };
 export type Data = {
   subjects: Subject[];
   goals: { day: Day; subject: number; minutes: number }[];

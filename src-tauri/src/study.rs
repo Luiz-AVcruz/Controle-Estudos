@@ -56,6 +56,8 @@ struct Session {
     subject: Id,
     attempts: Vec<Attempt>,
     other: u64,
+    #[serde(default)]
+    note: String,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Attempt {
@@ -85,6 +87,15 @@ pub enum Action {
         day: NaiveDate,
         title: String,
     },
+    RenameTask {
+        id: Id,
+        title: String,
+    },
+    MoveTask {
+        id: Id,
+        day: NaiveDate,
+        destination: NaiveDate,
+    },
     ToggleTask {
         id: Id,
     },
@@ -95,6 +106,15 @@ pub enum Action {
         day: NaiveDate,
         subject: Id,
         title: String,
+    },
+    RenameExercise {
+        id: Id,
+        title: String,
+    },
+    MoveExercise {
+        id: Id,
+        day: NaiveDate,
+        destination: NaiveDate,
     },
     PlanExercise {
         day: NaiveDate,
@@ -119,6 +139,12 @@ pub enum Action {
     },
     DeleteSession {
         id: Id,
+    },
+    SaveSessionNote {
+        id: Id,
+        note: String,
+        #[serde(default)]
+        next_subject: Option<Id>,
     },
     Select {
         exercise: Option<Id>,
@@ -149,16 +175,24 @@ fn title(value: String) -> Result<String> {
     Ok(value.into())
 }
 
+fn validate_session_note(value: &str) -> Result<()> {
+    if value.trim().chars().count() > 1000 {
+        return Err("Use uma anotação de até 1.000 caracteres.".into());
+    }
+    Ok(())
+}
+
 impl Data {
     fn id(&mut self) -> Result<Id> {
-        self.next_id = self
+        let next_id = self
             .next_id
             .checked_add(1)
             .ok_or("Limite de registros atingido.")?;
-        if self.next_id >= (1 << 53) {
+        if next_id >= (1 << 53) {
             return Err("Limite de registros atingido.".into());
         }
-        Ok(self.next_id)
+        self.next_id = next_id;
+        Ok(next_id)
     }
 
     fn subject(&self, id: Id) -> Result<()> {
@@ -178,6 +212,7 @@ impl Data {
             subject,
             attempts: vec![],
             other,
+            note: String::new(),
         });
         Ok(id)
     }
@@ -190,6 +225,43 @@ impl Data {
         {
             self.planned.push(Planned { day, exercise });
         }
+    }
+
+    pub fn pending_goals(&self, day: NaiveDate, live: u64) -> Vec<(String, u64)> {
+        self.goals
+            .iter()
+            .filter(|goal| goal.day == day)
+            .filter_map(|goal| {
+                let subject = self
+                    .subjects
+                    .iter()
+                    .find(|subject| subject.id == goal.subject)?;
+                let studied: u64 = self
+                    .sessions
+                    .iter()
+                    .filter(|session| session.day == day && session.subject == goal.subject)
+                    .map(|session| {
+                        session.other
+                            + session
+                                .attempts
+                                .iter()
+                                .map(|attempt| attempt.seconds)
+                                .sum::<u64>()
+                            + if self
+                                .active
+                                .as_ref()
+                                .is_some_and(|active| active.session == session.id)
+                            {
+                                live
+                            } else {
+                                0
+                            }
+                    })
+                    .sum();
+                let remaining = (u64::from(goal.minutes) * 60).saturating_sub(studied);
+                (remaining > 0).then(|| (subject.name.clone(), remaining))
+            })
+            .collect()
     }
 
     pub fn apply(
@@ -239,6 +311,30 @@ impl Data {
                     done: false,
                 });
             }
+            Action::RenameTask { id, title: value } => {
+                let title = title(value)?;
+                let task = self
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.id == id)
+                    .ok_or("Afazer não encontrado.")?;
+                task.title = title;
+            }
+            Action::MoveTask {
+                id,
+                day,
+                destination,
+            } => {
+                let task = self
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.id == id)
+                    .ok_or("Afazer não encontrado.")?;
+                if task.day != day {
+                    return Err("Afazer não encontrado nesta data.".into());
+                }
+                task.day = destination;
+            }
             Action::ToggleTask { id } => {
                 let task = self
                     .tasks
@@ -263,6 +359,41 @@ impl Data {
                     done: None,
                 });
                 self.plan(day, id);
+            }
+            Action::RenameExercise { id, title: value } => {
+                let title = title(value)?;
+                let exercise = self
+                    .exercises
+                    .iter_mut()
+                    .find(|exercise| exercise.id == id)
+                    .ok_or("Exercício não encontrado.")?;
+                exercise.title = title;
+            }
+            Action::MoveExercise {
+                id,
+                day,
+                destination,
+            } => {
+                let exists = self.exercises.iter().any(|exercise| exercise.id == id);
+                if !exists {
+                    return Err("Exercício não encontrado.".into());
+                }
+                let source = self
+                    .planned
+                    .iter()
+                    .position(|planned| planned.day == day && planned.exercise == id)
+                    .ok_or("Exercício não planejado para esta data.")?;
+                if day == destination {
+                    return Ok(());
+                }
+                if self
+                    .planned
+                    .iter()
+                    .any(|planned| planned.day == destination && planned.exercise == id)
+                {
+                    return Err("O exercício já está planejado para a data de destino.".into());
+                }
+                self.planned[source].day = destination;
             }
             Action::PlanExercise { day, id } => {
                 if !self.exercises.iter().any(|e| e.id == id) {
@@ -344,6 +475,43 @@ impl Data {
                     .position(|session| session.id == id)
                     .ok_or("Sessão não encontrada.")?;
                 self.sessions.remove(index);
+            }
+            Action::SaveSessionNote {
+                id,
+                note: value,
+                next_subject,
+            } => {
+                let note = value.trim();
+                validate_session_note(note)?;
+                let session_index = self
+                    .sessions
+                    .iter()
+                    .position(|session| session.id == id)
+                    .ok_or("Sessão não encontrada.")?;
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.session == id)
+                {
+                    return Err("Finalize a sessão antes de editar a anotação.".into());
+                }
+                if let Some(subject) = next_subject {
+                    if self.active.is_some() {
+                        return Err("Finalize a sessão aberta antes de iniciar outra.".into());
+                    }
+                    if subject == self.sessions[session_index].subject {
+                        return Err("Escolha uma matéria diferente para a próxima sessão.".into());
+                    }
+                    self.apply(
+                        Action::Start {
+                            subject,
+                            initial_seconds: 0,
+                        },
+                        now,
+                        elapsed,
+                    )?;
+                }
+                self.sessions[session_index].note = note.into();
             }
             Action::Select { exercise } => {
                 let active = self.active.as_mut().ok_or("Inicie uma sessão primeiro.")?;
@@ -497,6 +665,7 @@ impl Data {
                 .all(|p| self.exercises.iter().any(|e| e.id == p.exercise))
             && self.sessions.iter().all(|s| {
                 self.subject(s.subject).is_ok()
+                    && validate_session_note(&s.note).is_ok()
                     && s.other <= MAX_SECONDS
                     && s.attempts.iter().all(|a| {
                         a.seconds <= MAX_SECONDS
@@ -1012,6 +1181,483 @@ mod tests {
         assert_eq!(data.sessions[0].other, 120);
         assert!(data.sessions[0].attempts.is_empty());
         assert_eq!(data.exercises[0].id, 2);
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn renaming_and_moving_exercises_and_tasks_preserves_their_identity_and_state() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let tomorrow = day.succ_opt().unwrap();
+        let mut data = Data::default();
+        data.apply(
+            Action::Subject {
+                name: "Matemática".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        for title in ["Conflito", "Com histórico"] {
+            data.apply(
+                Action::Exercise {
+                    day,
+                    subject: 1,
+                    title: title.into(),
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        }
+        data.apply(
+            Action::PlanExercise {
+                day: tomorrow,
+                id: 2,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(Action::ToggleExercise { day, id: 3 }, now, None)
+            .unwrap();
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 0,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(Action::Select { exercise: Some(3) }, now, Some(0))
+            .unwrap();
+        data.apply(Action::Finish, now + Duration::seconds(40), Some(40))
+            .unwrap();
+        for title in ["Afazer concluído", "Outro afazer"] {
+            data.apply(
+                Action::Task {
+                    day,
+                    title: title.into(),
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        }
+        data.apply(Action::ToggleTask { id: 5 }, now, None).unwrap();
+
+        let conflict = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::MoveExercise {
+                    id: 2,
+                    day,
+                    destination: tomorrow,
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), conflict);
+
+        data.apply(
+            Action::RenameExercise {
+                id: 3,
+                title: "Título atualizado".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::MoveExercise {
+                id: 3,
+                day,
+                destination: tomorrow,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        let same_day = serde_json::to_value(&data).unwrap();
+        data.apply(
+            Action::MoveExercise {
+                id: 3,
+                day: tomorrow,
+                destination: tomorrow,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(serde_json::to_value(&data).unwrap(), same_day);
+
+        data.apply(
+            Action::RenameTask {
+                id: 5,
+                title: "Afazer atualizado".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::MoveTask {
+                id: 5,
+                day,
+                destination: tomorrow,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(data.exercises[1].id, 3);
+        assert_eq!(data.exercises[1].title, "Título atualizado");
+        assert_eq!(data.exercises[1].done, Some(day));
+        assert_eq!(data.sessions[0].attempts[0].exercise, 3);
+        assert_eq!(data.sessions[0].attempts[0].seconds, 40);
+        assert!(data
+            .planned
+            .iter()
+            .any(|planned| planned.day == tomorrow && planned.exercise == 3));
+        assert_eq!(data.tasks[0].id, 5);
+        assert_eq!(data.tasks[0].title, "Afazer atualizado");
+        assert_eq!(data.tasks[0].day, tomorrow);
+        assert!(data.tasks[0].done);
+        assert_eq!(data.tasks[1].day, day);
+        assert_eq!(data.tasks[1].title, "Outro afazer");
+        data.validate().unwrap();
+
+        let unchanged = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::RenameTask {
+                    id: 5,
+                    title: "   ".into(),
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), unchanged);
+    }
+
+    #[test]
+    fn pending_goals_include_live_time_once_and_ignore_other_days() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let yesterday = day.pred_opt().unwrap();
+        let mut data = Data::default();
+        for name in ["Álgebra", "Programação", "História"] {
+            data.apply(Action::Subject { name: name.into() }, now, None)
+                .unwrap();
+        }
+        for (subject, minutes) in [(1, 10), (2, 10), (3, 5)] {
+            data.apply(
+                Action::Goal {
+                    day,
+                    subject,
+                    minutes,
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        }
+        data.apply(
+            Action::Manual {
+                day,
+                subject: 2,
+                seconds: 120,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Manual {
+                day: yesterday,
+                subject: 2,
+                seconds: 900,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Manual {
+                day: yesterday,
+                subject: 3,
+                seconds: 300,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 420,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(
+            data.pending_goals(day, 180),
+            vec![("Programação".into(), 480), ("História".into(), 300)]
+        );
+        assert!(data.pending_goals(yesterday, 180).is_empty());
+    }
+
+    #[test]
+    fn session_notes_deserialize_trim_allow_empty_and_enforce_the_limit() {
+        let old: Session = serde_json::from_str(
+            r#"{"id":2,"day":"2026-05-12","subject":1,"attempts":[],"other":0}"#,
+        )
+        .unwrap();
+        assert!(old.note.is_empty());
+
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let mut data = Data::default();
+        data.apply(
+            Action::Subject {
+                name: "Matemática".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Manual {
+                day,
+                subject: 1,
+                seconds: 60,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+
+        let action: Action = serde_json::from_str(
+            r#"{"type":"save_session_note","id":2,"note":"  Registro da sessão  "}"#,
+        )
+        .unwrap();
+        data.apply(action, now, None).unwrap();
+        assert_eq!(data.sessions[0].note, "Registro da sessão");
+
+        data.apply(
+            Action::SaveSessionNote {
+                id: 2,
+                note: "x".repeat(1000),
+                next_subject: None,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        let before_over_limit = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::SaveSessionNote {
+                    id: 2,
+                    note: "x".repeat(1001),
+                    next_subject: None,
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), before_over_limit);
+
+        let mut invalid_restore = data.clone();
+        invalid_restore.sessions[0].note = "x".repeat(1001);
+        assert!(invalid_restore.validate().is_err());
+
+        data.apply(
+            Action::SaveSessionNote {
+                id: 2,
+                note: String::new(),
+                next_subject: None,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert!(data.sessions[0].note.is_empty());
+
+        let missing = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::SaveSessionNote {
+                    id: 99,
+                    note: "não salvar".into(),
+                    next_subject: None,
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), missing);
+
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 0,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        let open = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::SaveSessionNote {
+                    id: 3,
+                    note: "não salvar".into(),
+                    next_subject: None,
+                },
+                now,
+                Some(0),
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), open);
+
+        data.apply(
+            Action::SaveSessionNote {
+                id: 2,
+                note: "Editada durante outra sessão".into(),
+                next_subject: None,
+            },
+            now,
+            Some(0),
+        )
+        .unwrap();
+        assert_eq!(data.sessions.len(), 2);
+        assert_eq!(data.sessions[0].note, "Editada durante outra sessão");
+        assert_eq!(data.active.as_ref().unwrap().session, 3);
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn saving_a_note_can_start_a_different_subject_once_and_rolls_back_on_error() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let yesterday = day.pred_opt().unwrap();
+        let mut data = Data::default();
+        for name in ["Matemática", "Programação"] {
+            data.apply(Action::Subject { name: name.into() }, now, None)
+                .unwrap();
+        }
+        for (subject, minutes) in [(1, 10), (2, 5)] {
+            data.apply(
+                Action::Goal {
+                    day,
+                    subject,
+                    minutes,
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        }
+        data.apply(
+            Action::Manual {
+                day: yesterday,
+                subject: 2,
+                seconds: 900,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Manual {
+                day,
+                subject: 1,
+                seconds: 120,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+
+        let before_invalid_subject = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::SaveSessionNote {
+                    id: 4,
+                    note: "não salvar".into(),
+                    next_subject: Some(99),
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), before_invalid_subject);
+        assert!(data
+            .apply(
+                Action::SaveSessionNote {
+                    id: 4,
+                    note: "não salvar".into(),
+                    next_subject: Some(1),
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), before_invalid_subject);
+
+        let next_start = now + Duration::hours(1);
+        data.apply(
+            Action::SaveSessionNote {
+                id: 4,
+                note: "  Revisão de álgebra  ".into(),
+                next_subject: Some(2),
+            },
+            next_start,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(data.sessions.len(), 3);
+        assert_eq!(data.sessions[1].subject, 1);
+        assert_eq!(data.sessions[1].other, 120);
+        assert_eq!(data.sessions[1].note, "Revisão de álgebra");
+        assert_eq!(data.sessions[1].day, day);
+        assert_eq!(data.sessions[2].subject, 2);
+        assert_eq!(data.sessions[2].other, 0);
+        assert_eq!(data.sessions[2].attempts.len(), 0);
+        assert!(data.sessions[2].note.is_empty());
+        assert_eq!(data.sessions[2].day, day);
+        assert_eq!(data.active.as_ref().unwrap().session, 5);
+        assert_eq!(
+            data.active.as_ref().unwrap().started,
+            Some(next_start.timestamp())
+        );
+        assert_eq!(
+            data.pending_goals(day, 180),
+            vec![("Matemática".into(), 480), ("Programação".into(), 120)]
+        );
+
+        let before_duplicate = serde_json::to_value(&data).unwrap();
+        assert!(data
+            .apply(
+                Action::SaveSessionNote {
+                    id: 4,
+                    note: "não duplicar".into(),
+                    next_subject: Some(2),
+                },
+                next_start,
+                Some(1),
+            )
+            .is_err());
+        assert_eq!(serde_json::to_value(&data).unwrap(), before_duplicate);
+        assert_eq!(data.sessions.len(), 3);
         data.validate().unwrap();
     }
 }

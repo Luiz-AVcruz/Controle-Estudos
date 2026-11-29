@@ -1,12 +1,24 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ItemActions, PlannedGroups } from './planned-items';
 import { Settings, readPreference } from './settings';
 import type { Theme } from './settings';
 import { Calendar, Tracking } from './period-views';
 import { HistoryExercises, HistorySessions } from './history';
 import type { HistoryEditor } from './history';
-import { MAX_DAY, MIN_DAY, dayLabel, dayStudy, duration, fullDayLabel, localToday, sessionTime, shift } from './study';
+import {
+  MAX_DAY,
+  MIN_DAY,
+  dayLabel,
+  dayStudy,
+  duration,
+  fullDayLabel,
+  localToday,
+  parseDayLabel,
+  sessionTime,
+  shift,
+} from './study';
 import type { Data, Day, Session, Subject } from './study';
 import './style.css';
 
@@ -17,7 +29,10 @@ type Editor =
   | { kind: 'goal'; subject: Subject; minutes: number; day: Day }
   | { kind: 'subject' | 'exercise' | 'reuse' | 'task'; day: Day }
   | { kind: 'delete_task' | 'delete_exercise'; day: Day; id: number; title: string }
+  | { kind: 'rename_exercise' | 'rename_task' | 'move_exercise' | 'move_task'; id: number; day: Day; title: string }
   | { kind: 'start'; subject: number }
+  | { kind: 'switch_subject'; subject: number }
+  | { kind: 'finish_note'; session: Session; nextSubject?: number }
   | HistoryEditor;
 type Snapshot = { data: Data; interrupted: boolean; elapsed: number; today: Day };
 type Action =
@@ -27,8 +42,11 @@ type Action =
   | { type: 'toggle_task' | 'delete_task'; id: number }
   | { type: 'exercise'; day: Day; subject: number; title: string }
   | { type: 'plan_exercise' | 'toggle_exercise' | 'unplan_exercise' | 'delete_exercise'; day: Day; id: number }
+  | { type: 'rename_exercise' | 'rename_task'; id: number; title: string }
+  | { type: 'move_exercise' | 'move_task'; id: number; day: Day; destination: Day }
   | { type: 'start'; subject: number; initial_seconds?: number }
   | { type: 'delete_session'; id: number }
+  | { type: 'save_session_note'; id: number; note: string; next_subject?: number }
   | { type: 'select'; exercise: number | null }
   | { type: 'pause' | 'resume' | 'finish' }
   | { type: 'recover'; seconds: number }
@@ -180,6 +198,7 @@ function App() {
   useLayoutEffect(() => {
     const element = dialog.current;
     if (editor && element && !element.open) element.showModal();
+    if (editor?.kind === 'finish_note') element?.querySelector('textarea')?.focus();
   }, [editor]);
 
   function openDate(date: Day, destination: 'plan' | 'history') {
@@ -272,11 +291,48 @@ function App() {
     return started;
   }
 
+  async function completeSession(nextSubject?: number) {
+    if (!current) return false;
+    return run(async () => {
+      const value = await tauri!.core.invoke<Snapshot>('apply', { action: { type: 'finish' } });
+      receive(value);
+      const session = value.data.sessions.find((item) => item.id === current.id);
+      if (!session) throw new Error('Sessão finalizada indisponível.');
+      setEditor({ kind: 'finish_note', session, nextSubject });
+    });
+  }
+
+  async function skipFinishNote() {
+    if (editor?.kind !== 'finish_note') return;
+    if (
+      editor.nextSubject !== undefined &&
+      !(await act({
+        type: 'save_session_note',
+        id: editor.session.id,
+        note: '',
+        next_subject: editor.nextSubject,
+      }))
+    )
+      return;
+    dialog.current?.close();
+  }
+
   async function saveEditor(form: HTMLFormElement) {
     if (!editor) return false;
     const title = get(form, 'title');
     let action: Action;
     switch (editor.kind) {
+      case 'switch_subject':
+        return completeSession(Number(get(form, 'subject')));
+      case 'finish_note':
+      case 'session_note':
+        action = {
+          type: 'save_session_note',
+          id: editor.session.id,
+          note: get(form, 'note'),
+          next_subject: editor.kind === 'finish_note' ? editor.nextSubject : undefined,
+        };
+        break;
       case 'goal':
         action = { type: 'goal', day: editor.day, subject: editor.subject.id, minutes: Number(get(form, 'minutes')) };
         break;
@@ -298,6 +354,20 @@ function App() {
       case 'delete_exercise':
         action = { type: 'delete_exercise', day: editor.day, id: editor.id };
         break;
+      case 'rename_exercise':
+      case 'rename_task':
+        action = { type: editor.kind, id: editor.id, title };
+        break;
+      case 'move_exercise':
+      case 'move_task': {
+        const destination = parseDayLabel(get(form, 'destination'));
+        if (!destination) {
+          setError('Informe uma data válida no formato DD/MM/AAAA.');
+          return false;
+        }
+        action = { type: editor.kind, id: editor.id, day: editor.day, destination };
+        break;
+      }
       case 'start':
         action = { type: 'start', subject: editor.subject, initial_seconds: Number(get(form, 'minutes')) * 60 };
         break;
@@ -328,8 +398,8 @@ function App() {
       timerHeading.current?.focus();
     }
     if (editor.kind === 'delete_session') sessionsHeading.current?.focus();
-    if (editor.kind === 'delete_exercise') exerciseHeading.current?.focus();
-    if (editor.kind === 'delete_task') taskHeading.current?.focus();
+    if (editor.kind === 'delete_exercise' || editor.kind === 'move_exercise') exerciseHeading.current?.focus();
+    if (editor.kind === 'delete_task' || editor.kind === 'move_task') taskHeading.current?.focus();
     return true;
   }
 
@@ -493,13 +563,17 @@ function App() {
                 <button className="primary" onClick={() => void act({ type: running ? 'pause' : 'resume' })}>
                   {running ? 'Pausar' : 'Retomar'}
                 </button>
-                <button
-                  onClick={async () => {
-                    if ((await act({ type: 'finish' })) && view === 'plan') timerHeading.current?.focus();
-                  }}
-                >
-                  Finalizar
-                </button>
+                <button onClick={() => void completeSession()}>Finalizar</button>
+                {data.subjects.length > 1 && (
+                  <button
+                    onClick={(event) => {
+                      event.currentTarget.focus();
+                      openEditor({ kind: 'switch_subject', subject: current.subject });
+                    }}
+                  >
+                    Trocar matéria…
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -678,58 +752,74 @@ function App() {
                           : 'Adicione uma matéria para criar exercícios.'}
                       </p>
                     )}
-                    {dayExercises.map((exercise) => {
-                      const time = timeByExercise.get(exercise.id) ?? 0;
-                      const canDelete =
-                        !exercise.done &&
-                        !data.planned.some((entry) => entry.exercise === exercise.id && entry.day !== selected) &&
-                        !data.sessions.some((session) =>
-                          session.attempts.some((attempt) => attempt.exercise === exercise.id),
-                        );
-                      const removeLabel = canDelete ? 'Excluir' : 'Retirar do dia';
-                      return (
-                        <div className="planned-item" key={exercise.id}>
-                          <label className="check">
-                            <input
-                              type="checkbox"
-                              checked={!!exercise.done}
-                              onChange={() => void act({ type: 'toggle_exercise', id: exercise.id, day: selected })}
-                            />
-                            <span>
-                              <span className="item-title">{exercise.title}</span>
-                              <small>
-                                {subjectName(exercise.subject)}
-                                {time > 0 && (
-                                  <>
-                                    {' '}
-                                    · <span className="figures">{duration(time)}</span>
-                                  </>
-                                )}
-                              </small>
-                            </span>
-                          </label>
-                          <button
-                            type="button"
-                            className="item-action"
-                            aria-label={`${removeLabel}: ${exercise.title}`}
-                            onClick={async () => {
-                              if (canDelete) {
+                    <PlannedGroups
+                      items={dayExercises}
+                      render={(exercise) => {
+                        const time = timeByExercise.get(exercise.id) ?? 0;
+                        const canDelete =
+                          !exercise.done &&
+                          !data.planned.some((entry) => entry.exercise === exercise.id && entry.day !== selected) &&
+                          !data.sessions.some((session) =>
+                            session.attempts.some((attempt) => attempt.exercise === exercise.id),
+                          );
+                        const removeLabel = canDelete ? 'Excluir' : 'Retirar do dia';
+                        return (
+                          <div className="planned-item" key={exercise.id}>
+                            <label className="check">
+                              <input
+                                type="checkbox"
+                                checked={!!exercise.done}
+                                onChange={() => void act({ type: 'toggle_exercise', id: exercise.id, day: selected })}
+                              />
+                              <span>
+                                <span className="item-title">{exercise.title}</span>
+                                <small>
+                                  {subjectName(exercise.subject)}
+                                  {time > 0 && (
+                                    <>
+                                      {' '}
+                                      · <span className="figures">{duration(time)}</span>
+                                    </>
+                                  )}
+                                </small>
+                              </span>
+                            </label>
+                            <ItemActions
+                              title={exercise.title}
+                              rename={() =>
                                 openEditor({
-                                  kind: 'delete_exercise',
+                                  kind: 'rename_exercise',
                                   id: exercise.id,
                                   day: selected,
                                   title: exercise.title,
-                                });
-                              } else if (await act({ type: 'unplan_exercise', id: exercise.id, day: selected })) {
-                                exerciseHeading.current?.focus();
+                                })
                               }
-                            }}
-                          >
-                            {removeLabel}
-                          </button>
-                        </div>
-                      );
-                    })}
+                              move={() =>
+                                openEditor({
+                                  kind: 'move_exercise',
+                                  id: exercise.id,
+                                  day: selected,
+                                  title: exercise.title,
+                                })
+                              }
+                              removeLabel={removeLabel}
+                              remove={async () => {
+                                if (canDelete) {
+                                  openEditor({
+                                    kind: 'delete_exercise',
+                                    id: exercise.id,
+                                    day: selected,
+                                    title: exercise.title,
+                                  });
+                                } else if (await act({ type: 'unplan_exercise', id: exercise.id, day: selected })) {
+                                  exerciseHeading.current?.focus();
+                                }
+                              }}
+                            />
+                          </div>
+                        );
+                      }}
+                    />
                   </section>
                   <section className="surface" aria-labelledby="desk-tasks">
                     <div className="between surface-head">
@@ -741,28 +831,34 @@ function App() {
                       </button>
                     </div>
                     {!tasks.length && <p className="muted">Nenhum afazer planejado.</p>}
-                    {tasks.map((task) => (
-                      <div className="planned-item" key={task.id}>
-                        <label className="check">
-                          <input
-                            type="checkbox"
-                            checked={task.done}
-                            onChange={() => void act({ type: 'toggle_task', id: task.id })}
+                    <PlannedGroups
+                      items={tasks}
+                      render={(task) => (
+                        <div className="planned-item" key={task.id}>
+                          <label className="check">
+                            <input
+                              type="checkbox"
+                              checked={task.done}
+                              onChange={() => void act({ type: 'toggle_task', id: task.id })}
+                            />
+                            <span className="item-title">{task.title}</span>
+                          </label>
+                          <ItemActions
+                            title={task.title}
+                            rename={() =>
+                              openEditor({ kind: 'rename_task', id: task.id, day: selected, title: task.title })
+                            }
+                            move={() =>
+                              openEditor({ kind: 'move_task', id: task.id, day: selected, title: task.title })
+                            }
+                            removeLabel="Excluir"
+                            remove={() =>
+                              openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })
+                            }
                           />
-                          <span className="item-title">{task.title}</span>
-                        </label>
-                        <button
-                          type="button"
-                          className="item-action"
-                          aria-label={`Excluir afazer: ${task.title}`}
-                          onClick={() =>
-                            openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })
-                          }
-                        >
-                          Excluir
-                        </button>
-                      </div>
-                    ))}
+                        </div>
+                      )}
+                    />
                   </section>
                 </div>
               </div>
@@ -812,13 +908,16 @@ function App() {
         ref={dialog}
         className="desk-editor"
         aria-labelledby="editor-title"
-        onClose={() => setEditor(undefined)}
+        onClose={() => {
+          if (editor?.kind === 'finish_note') timerHeading.current?.focus();
+          setEditor(undefined);
+        }}
         onCancel={(event) => {
           if (busy) event.preventDefault();
         }}
       >
         {editor && (
-          <Form className="editor-form" submit={saveEditor}>
+          <Form key={editor.kind} className="editor-form" submit={saveEditor}>
             <h2 id="editor-title">
               {editor.kind === 'goal'
                 ? `Meta de ${editor.subject.name}`
@@ -829,7 +928,14 @@ function App() {
                     task: 'Novo afazer',
                     delete_exercise: 'Excluir exercício?',
                     delete_task: 'Excluir afazer?',
+                    rename_exercise: 'Editar exercício',
+                    rename_task: 'Editar afazer',
+                    move_exercise: 'Mover exercício',
+                    move_task: 'Mover afazer',
                     start: 'Quanto tempo você já estudou?',
+                    switch_subject: 'Trocar matéria',
+                    finish_note: 'O que você estudou?',
+                    session_note: 'Anotação da sessão',
                     delete_session: 'Excluir sessão?',
                     manual: 'Registrar sessão',
                     correction:
@@ -837,7 +943,36 @@ function App() {
                   }[editor.kind]}
             </h2>
             <fieldset disabled={busy}>
-              {editor.kind === 'delete_session' ? (
+              {editor.kind === 'switch_subject' ? (
+                <>
+                  <p>A sessão de {subjectName(editor.subject)} termina ao confirmar a troca.</p>
+                  <Subjects subjects={data.subjects.filter((subject) => subject.id !== editor.subject)} />
+                </>
+              ) : editor.kind === 'finish_note' || editor.kind === 'session_note' ? (
+                <>
+                  <p className="muted">
+                    {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)} ·{' '}
+                    {duration(sessionTime(editor.session))}
+                  </p>
+                  {editor.kind === 'finish_note' && editor.nextSubject !== undefined && (
+                    <p>
+                      Próxima matéria: <strong>{subjectName(editor.nextSubject)}</strong>
+                    </p>
+                  )}
+                  <label>
+                    Anotação (opcional)
+                    <textarea
+                      name="note"
+                      rows={4}
+                      defaultValue={editor.session.note ?? ''}
+                      aria-describedby="session-note-limit"
+                    />
+                  </label>
+                  <p id="session-note-limit" className="muted">
+                    Até 1.000 caracteres.
+                  </p>
+                </>
+              ) : editor.kind === 'delete_session' ? (
                 <>
                   <p>
                     {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)} ·{' '}
@@ -847,6 +982,34 @@ function App() {
                 </>
               ) : editor.kind === 'delete_task' || editor.kind === 'delete_exercise' ? (
                 <p>“{editor.title}” será excluído.</p>
+              ) : editor.kind === 'rename_exercise' || editor.kind === 'rename_task' ? (
+                <>
+                  <label>
+                    Nome
+                    <input name="title" maxLength={160} defaultValue={editor.title} required />
+                  </label>
+                  {editor.kind === 'rename_exercise' && (
+                    <p className="muted">O nome muda em todas as datas e no Histórico.</p>
+                  )}
+                </>
+              ) : editor.kind === 'move_exercise' || editor.kind === 'move_task' ? (
+                <>
+                  <p>{editor.title}</p>
+                  <label>
+                    Nova data
+                    <input
+                      name="destination"
+                      defaultValue={dayLabel(editor.day)}
+                      maxLength={10}
+                      aria-describedby="move-date-format"
+                      placeholder="DD/MM/AAAA"
+                      required
+                    />
+                  </label>
+                  <p id="move-date-format" className="muted">
+                    Use o formato DD/MM/AAAA.
+                  </p>
+                </>
               ) : editor.kind === 'manual' ? (
                 <>
                   <p className="muted">{fullDayLabel(editor.day)}</p>
@@ -927,7 +1090,16 @@ function App() {
                   {error}
                 </p>
               )}
-              {deleting ? (
+              {editor.kind === 'finish_note' ? (
+                <div className="inline editor-actions">
+                  <button type="button" onClick={() => void skipFinishNote()}>
+                    {editor.nextSubject === undefined ? 'Pular' : 'Pular e iniciar'}
+                  </button>
+                  <button className="primary">
+                    {editor.nextSubject === undefined ? 'Salvar' : 'Salvar e iniciar'}
+                  </button>
+                </div>
+              ) : deleting ? (
                 <div className="inline editor-actions">
                   <button type="button" onClick={() => dialog.current?.close()}>
                     Cancelar
@@ -942,11 +1114,13 @@ function App() {
                   <button className="primary">
                     {editor.kind === 'start'
                       ? 'Iniciar sessão'
-                      : editor.kind === 'reuse'
-                        ? 'Incluir no dia'
-                        : editor.kind === 'manual'
-                          ? 'Registrar'
-                          : 'Salvar'}
+                      : editor.kind === 'switch_subject'
+                        ? 'Encerrar e continuar'
+                        : editor.kind === 'reuse'
+                          ? 'Incluir no dia'
+                          : editor.kind === 'manual'
+                            ? 'Registrar'
+                            : 'Salvar'}
                   </button>
                 </div>
               )}

@@ -1,3 +1,6 @@
+import { Preferences } from './preferences';
+import './preferences.css';
+
 export type Theme = 'light' | 'dark' | 'system';
 
 const themes = { light: 'Claro', dark: 'Escuro', system: 'Seguir o sistema' } satisfies Record<Theme, string>;
@@ -56,6 +59,7 @@ export function Settings({
             </select>
           </div>
         </section>
+        <Preferences />
         <section className="surface" aria-labelledby="data-title">
           <h3 id="data-title">Dados</h3>
           <div className="setting-row">

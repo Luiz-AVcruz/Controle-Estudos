@@ -5,6 +5,7 @@ import type { Data, Day, Session } from './study';
 
 export type HistoryEditor =
   | { kind: 'manual'; day: Day }
+  | { kind: 'session_note'; session: Session }
   | { kind: 'correction'; session: Session; attempt: number | null; seconds: number }
   | { kind: 'delete_session'; session: Session };
 
@@ -132,10 +133,25 @@ function SessionDetail({
           );
         })}
       </dl>
+      {session.note && (
+        <div className="session-note">
+          <h4>Anotação</h4>
+          <p>{session.note}</p>
+        </div>
+      )}
       {open ? (
         <p className="muted">Finalize a sessão em Estudo para corrigir o tempo.</p>
       ) : (
         <div className="inline history-actions">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.focus();
+              onEdit({ kind: 'session_note', session });
+            }}
+          >
+            {session.note ? 'Editar anotação' : 'Adicionar anotação'}
+          </button>
           <button
             type="button"
             onClick={(event) => {

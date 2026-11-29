@@ -1,0 +1,191 @@
+.preferences {
+  display: grid;
+  gap: 0.85rem;
+}
+.preferences-heading,
+.preferences-subhead,
+.preferences-actions,
+.reminder-topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.55rem 1rem;
+}
+.preferences-heading > div,
+.preferences-subhead > div:first-child {
+  display: grid;
+  gap: 0.18rem;
+}
+.preferences-heading h3 {
+  font: 500 1.55rem/1.1 var(--serif);
+}
+.preferences-subhead {
+  align-items: end;
+  margin-bottom: 0.45rem;
+}
+.preferences-subhead h4,
+.startup-options h4 {
+  font-size: 1rem;
+}
+.preferences-subhead .inline {
+  gap: 0.35rem;
+}
+.preferences-subhead button,
+.preferences-heading button,
+.preferences-actions button {
+  min-height: 34px;
+  font-size: 0.9rem;
+}
+.preferences-fields {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.reminders {
+  min-width: 0;
+}
+.empty-reminders {
+  padding: 0.55rem 0;
+}
+.reminder {
+  min-width: 0;
+  margin: 0;
+  padding: 0.7rem 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+.reminder legend {
+  float: left;
+  width: 100%;
+  padding: 0 0 0.35rem;
+  font-weight: 600;
+}
+.reminder-topline {
+  clear: both;
+}
+.reminder-enabled,
+.startup-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  cursor: pointer;
+}
+.reminder-enabled input,
+.startup-toggle input {
+  flex: none;
+}
+.remove-reminder {
+  min-height: 30px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.reminder-time {
+  display: grid;
+  width: fit-content;
+  gap: 0.18rem;
+  margin-top: 0.35rem;
+}
+.weekday-picker {
+  min-width: 0;
+  margin: 0.55rem 0 0;
+  padding: 0;
+  border: 0;
+}
+.weekday-picker legend {
+  float: none;
+  width: auto;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 400;
+}
+.weekday-picker > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+}
+.weekday-picker label {
+  position: relative;
+  cursor: pointer;
+}
+.weekday-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+}
+.weekday-picker span {
+  display: grid;
+  place-items: center;
+  min-width: 2.65rem;
+  min-height: 2rem;
+  padding: 0.2rem 0.42rem;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--input);
+  font-size: 0.88rem;
+}
+.weekday-picker input:checked + span {
+  border-color: var(--green);
+  background: var(--calendar-selected);
+  color: var(--green);
+  font-weight: 600;
+}
+.weekday-picker input:focus-visible + span {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.startup-options {
+  display: grid;
+  gap: 0.55rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--rule);
+}
+.startup-toggle span {
+  display: grid;
+  gap: 0.08rem;
+}
+.startup-toggle small {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.startup-destination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 1rem;
+  margin-inline-start: 1.7rem;
+}
+.preferences-actions {
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--rule);
+}
+.preference-error {
+  color: var(--error-ink);
+}
+.preference-status {
+  color: var(--green);
+}
+
+@media (max-width: 520px) {
+  .preferences-heading {
+    align-items: start;
+  }
+  .preferences-heading button {
+    width: 100%;
+  }
+  .preferences-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

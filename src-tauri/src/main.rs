@@ -1,9 +1,19 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod preferences;
 mod storage;
 mod study;
 
+use preferences::PreferencesState;
 use std::{path::PathBuf, sync::Mutex, time::Instant};
 use study::{Action, Data, Result};
-use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    AppHandle, Emitter, Manager, State, WindowEvent,
+};
+
+const TRAY_ID: &str = "horas";
 
 struct App(Mutex<Store>);
 
@@ -23,6 +33,13 @@ struct Snapshot {
 }
 
 impl Store {
+    fn pause_if_running(&mut self) -> Result<()> {
+        if self.running.is_some() {
+            self.apply(Action::Pause)?;
+        }
+        Ok(())
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             data: self.data.clone(),
@@ -49,6 +66,68 @@ impl Store {
         self.data = data;
         Ok(self.snapshot())
     }
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn tray_host_available() -> bool {
+    use gio::glib::variant::ToVariant;
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+        return false;
+    };
+    bus.call_sync(
+        Some("org.kde.StatusNotifierWatcher"),
+        "/StatusNotifierWatcher",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(
+            &(
+                "org.kde.StatusNotifierWatcher",
+                "IsStatusNotifierHostRegistered",
+            )
+                .to_variant(),
+        ),
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        500,
+        gio::Cancellable::NONE,
+    )
+    .ok()
+    .and_then(|reply| reply.get::<(gio::glib::Variant,)>())
+    .and_then(|(value,)| value.get::<bool>())
+    .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tray_host_available() -> bool {
+    true
+}
+
+fn create_tray(app: &AppHandle) -> Result<()> {
+    if !tray_host_available() {
+        return Err("A bandeja do sistema está indisponível.".into());
+    }
+    let build = || -> tauri::Result<()> {
+        let open = MenuItem::with_id(app, "horas-open", "Abrir Horas", true, None::<&str>)?;
+        let exit = MenuItem::with_id(app, "horas-quit", "Sair", true, None::<&str>)?;
+        let menu = Menu::with_items(app, &[&open, &exit])?;
+        let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+            .menu(&menu)
+            .tooltip("Horas");
+        if let Some(icon) = app.default_window_icon() {
+            tray = tray.icon(icon.clone());
+        }
+        tray.build(app)?;
+        Ok(())
+    };
+    build().map_err(|error| format!("Não foi possível abrir a bandeja. {error}"))
 }
 
 #[tauri::command]
@@ -91,11 +170,13 @@ fn restore(app: State<App>, request: tauri::ipc::Request<'_>) -> Result<Snapshot
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            show_main(app)
         }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args(["--autostart"])
+                .build(),
+        )
         .setup(|app| {
             let path = app.path().app_data_dir()?.join("horas.sqlite3");
             let backups = app.path().home_dir()?.join("Misc/Backups/Horas");
@@ -106,28 +187,68 @@ fn main() {
                 backups,
                 running: None,
             })));
+            let config = app.path().app_config_dir()?.join("preferencias.json");
+            let prefs = PreferencesState::open(config);
+            let tray = prefs.tray_enabled() && create_tray(app.handle()).is_ok();
+            let from_login = std::env::args_os().any(|arg| arg == "--autostart");
+            if !(from_login && tray && prefs.starts_hidden()) {
+                show_main(app.handle());
+            }
+            app.manage(prefs);
+            preferences::schedule(app.handle().clone());
             Ok(())
+        })
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "horas-open" => show_main(app),
+            "horas-quit" => {
+                let state = app.state::<App>();
+                let result = state
+                    .0
+                    .lock()
+                    .map_err(|_| "Estado indisponível.".to_string())
+                    .and_then(|mut store| store.pause_if_running());
+                match result {
+                    Ok(()) => app.exit(0),
+                    Err(error) => {
+                        show_main(app);
+                        let _ = app.emit("close-error", error);
+                    }
+                }
+            }
+            _ => {}
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<PreferencesState>().tray_enabled()
+                    && (window.app_handle().tray_by_id(TRAY_ID).is_some()
+                        || create_tray(window.app_handle()).is_ok())
+                    && tray_host_available()
+                    && window.hide().is_ok()
+                {
+                    api.prevent_close();
+                    return;
+                }
                 let state = window.state::<App>();
                 let result = state
                     .0
                     .lock()
                     .map_err(|_| "Estado indisponível.".to_string())
-                    .and_then(|mut store| {
-                        if store.running.is_some() {
-                            store.apply(Action::Pause)?;
-                        }
-                        Ok(())
-                    });
+                    .and_then(|mut store| store.pause_if_running());
                 if let Err(error) = result {
                     api.prevent_close();
                     let _ = window.emit("close-error", error);
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![snapshot, apply, backup, restore])
+        .invoke_handler(tauri::generate_handler![
+            snapshot,
+            apply,
+            backup,
+            restore,
+            preferences::preferences,
+            preferences::save_preferences,
+            preferences::test_notification
+        ])
         .run(tauri::generate_context!())
         .expect("Falha ao iniciar o Horas");
 }

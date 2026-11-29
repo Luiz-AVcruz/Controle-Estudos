@@ -1,11 +1,11 @@
 use crate::study::{Data, Result};
 use chrono::Local;
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::{
     fs,
-    io::{Cursor, Read, Write},
+    io::{Cursor, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
 use tempfile::NamedTempFile;
 
@@ -16,58 +16,65 @@ fn io_error(error: std::io::Error) -> String {
     format!("Falha ao acessar os arquivos do Horas: {error}")
 }
 
-fn sql(path: &Path, query: &str, readonly: bool) -> Result<String> {
-    let mut command = Command::new("sqlite3");
-    command.args(["-batch", "-bail", "-noheader", "-init", "/dev/null"]);
-    if readonly {
-        command.arg("-readonly");
-    }
-    let mut child = command
-        .arg(path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Não foi possível executar sqlite3: {error}"))?;
-    let write = child.stdin.take().unwrap().write_all(query.as_bytes());
-    let output = child.wait_with_output().map_err(io_error)?;
-    if !output.status.success() {
-        return Err(format!(
-            "Falha no banco de dados: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    write.map_err(io_error)?;
-    String::from_utf8(output.stdout).map_err(|error| error.to_string())
+fn db_error(error: rusqlite::Error) -> String {
+    format!("Falha no banco de dados: {error}")
 }
 
 pub fn open(path: &Path) -> Result<Data> {
     fs::create_dir_all(path.parent().unwrap()).map_err(io_error)?;
-    if sql(path, "PRAGMA user_version;", false)?.trim() == "0" {
-        sql(path, include_str!("../migrations/001.sql"), false)?;
+    let connection = Connection::open(path).map_err(db_error)?;
+    let version: i32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(db_error)?;
+    match version {
+        0 => connection
+            .execute_batch(include_str!("../migrations/001.sql"))
+            .map_err(db_error)?,
+        1 => {}
+        _ => return Err("Banco inválido ou versão incompatível.".into()),
     }
+    drop(connection);
     read(path)
 }
 
 fn read(path: &Path) -> Result<Data> {
-    let result = sql(path, "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA quick_check; PRAGMA user_version; SELECT data FROM app_state WHERE id=1;", true)?;
-    let json = result
-        .strip_prefix("ok\n1\n")
-        .ok_or("Banco inválido ou versão incompatível.")?;
-    let data: Data = serde_json::from_str(json).map_err(|_| "Dados do Horas inválidos.")?;
+    let connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db_error)?;
+    connection
+        .execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
+        .map_err(db_error)?;
+    let quick_check: String = connection
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(db_error)?;
+    let version: i32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(db_error)?;
+    if quick_check != "ok" || version != 1 {
+        return Err("Banco inválido ou versão incompatível.".into());
+    }
+    let json: String = connection
+        .query_row("SELECT data FROM app_state WHERE id=1", [], |row| {
+            row.get(0)
+        })
+        .map_err(db_error)?;
+    let data: Data = serde_json::from_str(&json).map_err(|_| "Dados do Horas inválidos.")?;
     data.validate()?;
     Ok(data)
 }
 
 pub fn save(path: &Path, data: &Data) -> Result<()> {
-    use std::fmt::Write as _;
-    let json = serde_json::to_vec(data).map_err(|error| error.to_string())?;
-    let mut query = String::from("BEGIN IMMEDIATE; UPDATE app_state SET data=CAST(X'");
-    for byte in json {
-        write!(query, "{byte:02x}").unwrap();
+    let json = serde_json::to_string(data).map_err(|error| error.to_string())?;
+    let mut connection = Connection::open(path).map_err(db_error)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    let updated = transaction
+        .execute("UPDATE app_state SET data=?1 WHERE id=1", [&json])
+        .map_err(db_error)?;
+    if updated != 1 {
+        return Err("Banco inválido ou versão incompatível.".into());
     }
-    query.push_str("' AS TEXT) WHERE id=1; COMMIT;");
-    sql(path, &query, false)?;
+    transaction.commit().map_err(db_error)?;
     Ok(())
 }
 

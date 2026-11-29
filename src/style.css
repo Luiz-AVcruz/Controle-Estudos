@@ -89,7 +89,8 @@ strong {
 
 button,
 input,
-select {
+select,
+textarea {
   min-width: 0;
   max-width: 100%;
   min-height: 36px;
@@ -686,15 +687,34 @@ summary:hover {
   gap: 0.35rem;
   border-top: 1px solid var(--rule);
 }
-.item-action {
-  background: transparent;
-  border-color: transparent;
+.planned-group-title {
+  margin: 0.75rem 0 0.3rem;
   color: var(--muted);
   font-size: 0.87rem;
-  padding-inline: 0.45rem;
 }
-.item-action:hover:not(:disabled) {
-  color: var(--ink);
+.item-menu {
+  position: relative;
+}
+.item-menu summary {
+  padding-inline: 0.45rem;
+  border-radius: 4px;
+  font-size: 0.87rem;
+}
+.item-options {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0;
+  display: grid;
+  min-width: max-content;
+  background: var(--input);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 0.25rem;
+}
+.item-options button {
+  border-color: transparent;
+  text-align: start;
+  font-size: 0.9rem;
 }
 .check:has(input:checked) .item-title {
   text-decoration: line-through;
@@ -727,6 +747,17 @@ summary:hover {
 .editor-form label {
   display: grid;
   gap: 0.2rem;
+}
+.editor-form textarea {
+  width: 100%;
+  resize: vertical;
+}
+.session-note {
+  margin-block: 0.75rem;
+}
+.session-note p {
+  white-space: pre-wrap;
+  margin-top: 0.25rem;
 }
 .editor-form .message {
   margin-top: 0;
