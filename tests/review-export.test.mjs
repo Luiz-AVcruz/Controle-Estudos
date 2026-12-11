@@ -12,8 +12,10 @@ test('exports a daily review with persisted subject time, goals, sessions, exerc
       { id: 1, name: 'Matemática' },
       { id: 2, name: 'Programação' },
     ],
-    daily_goal_defaults: [{ day: '2025-05-01', minutes: 5 }],
-    goals: [{ day, subject: 1, minutes: 30 }],
+    daily_goal_defaults: [
+      { day: '2025-05-01', minutes: 5 },
+      { day: '2025-05-01', subject: 1, minutes: 30 },
+    ],
     exercises: [
       { id: 10, subject: 1, title: 'Equações', done: '2025-05-06' },
       { id: 11, subject: 1, title: 'Frações', done: null },
@@ -59,7 +61,9 @@ test('exports a daily review with persisted subject time, goals, sessions, exerc
   assert.match(markdown, /faltaram 1\u00a0min 30\u00a0s/);
   assert.match(
     markdown,
-    new RegExp(`Matemática.*3\\u00a0min 30\\u00a0s.*Meta de 30\\u00a0min.*faltam 26\\u00a0min 30\\u00a0s`),
+    new RegExp(
+      `Matemática.*3\\u00a0min 30\\u00a0s.*Meta de 30\\u00a0min.*Não cumprida.*faltaram 26\\u00a0min 30\\u00a0s`,
+    ),
   );
   assert.ok(markdown.includes('Anotação: Revisar a regra antes da próxima lista.'));
   assert.match(markdown, new RegExp(`Equações.*Concluído em 2025-05-06.*estudado por 2\\u00a0min`));

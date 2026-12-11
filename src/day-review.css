@@ -104,6 +104,10 @@
   border-top: 1px solid var(--timer-edge);
 }
 
+.review-subjects li small {
+  flex-basis: 100%;
+}
+
 .review-sessions {
   margin-block-start: 0.4rem;
 }

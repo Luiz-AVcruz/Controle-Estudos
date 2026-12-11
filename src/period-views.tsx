@@ -9,6 +9,7 @@ import {
   clampDay,
   dayLabel,
   dailyGoal,
+  dailyGoalLabel,
   dailyGoalStatus,
   dayStudy,
   duration,
@@ -359,15 +360,6 @@ function CalendarPreview({
   openReview: (opener: HTMLButtonElement) => void;
 }) {
   const { goals, exercises, tasks, studyTime, dailyTarget, timeBySubject } = dayStudy(data, day, live);
-  const targetStatus = dailyGoalStatus(dailyTarget, studyTime, day, today);
-  const dailyStatusLabel =
-    targetStatus === 'met'
-      ? 'Cumprida'
-      : targetStatus === 'missed'
-        ? `Não cumprida · faltaram ${duration(dailyTarget - studyTime)}`
-        : day > today
-          ? 'Planejada'
-          : `Em andamento · faltam ${duration(Math.max(0, dailyTarget - studyTime))}`;
   const subjects = data.subjects.filter(
     (subject) => timeBySubject.has(subject.id) || goals.some((goal) => goal.subject === subject.id),
   );
@@ -399,21 +391,28 @@ function CalendarPreview({
           <dd className={dailyTarget ? 'figures' : 'muted'}>
             {dailyTarget ? duration(dailyTarget) : 'Sem meta definida'}
           </dd>
-          {dailyTarget > 0 && <dd className="preview-goal-status">{dailyStatusLabel}</dd>}
+          {dailyTarget > 0 && (
+            <dd className="preview-goal-status">{dailyGoalLabel(dailyTarget, studyTime, day, today)}</dd>
+          )}
         </div>
       </dl>
       {!subjects.length && !items.length && <p className="muted">Nenhum estudo ou item planejado.</p>}
       {subjects.length > 0 && (
         <ul className="preview-items" role="list" aria-label="Matérias do dia">
           {subjects.map((subject) => {
-            const goal = goals.find((entry) => entry.subject === subject.id);
+            const target = (goals.find((entry) => entry.subject === subject.id)?.minutes ?? 0) * 60;
+            const studied = timeBySubject.get(subject.id) ?? 0;
             return (
               <li key={subject.id}>
                 <span>
                   {subject.name}
-                  {goal && <small>Meta da matéria: {duration(goal.minutes * 60)}</small>}
+                  {target > 0 && (
+                    <small>
+                      Meta de {duration(target)} · {dailyGoalLabel(target, studied, day, today)}
+                    </small>
+                  )}
                 </span>
-                <strong className="figures">{duration(timeBySubject.get(subject.id) ?? 0)}</strong>
+                <strong className="figures">{duration(studied)}</strong>
               </li>
             );
           })}

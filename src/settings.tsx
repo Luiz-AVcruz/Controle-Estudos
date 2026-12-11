@@ -17,7 +17,7 @@ export function readPreference(key: string) {
 export function Settings({
   theme,
   setTheme,
-  dailyGoalMinutes,
+  dailyGoalWeek,
   editDailyGoal,
   debug,
   setDebug,
@@ -31,7 +31,7 @@ export function Settings({
 }: {
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  dailyGoalMinutes: number;
+  dailyGoalWeek: number[];
   editDailyGoal: () => void;
   debug: boolean;
   setDebug: (enabled: boolean) => void;
@@ -43,6 +43,13 @@ export function Settings({
   backup: () => void;
   restore: () => void;
 }) {
+  const goalDays = dailyGoalWeek.filter((minutes) => minutes > 0).length;
+  const generalGoal = !goalDays
+    ? 'Sem meta geral definida'
+    : dailyGoalWeek.every((minutes) => minutes === dailyGoalWeek[0])
+      ? `${duration(dailyGoalWeek[0] * 60)} por dia`
+      : `Meta em ${goalDays} ${goalDays === 1 ? 'dia' : 'dias'} por semana`;
+
   return (
     <section className="settings-view" aria-labelledby="settings-title">
       <header className="period-heading">
@@ -55,8 +62,8 @@ export function Settings({
           <h3 id="study-preferences-title">Estudo</h3>
           <div className="setting-row">
             <div>
-              <strong>Meta diária padrão</strong>
-              <p className="muted">{dailyGoalMinutes ? duration(dailyGoalMinutes * 60) : 'Sem meta padrão'}</p>
+              <strong>Meta geral padrão</strong>
+              <p className="muted">{generalGoal}</p>
             </div>
             <button type="button" onClick={editDailyGoal}>
               Editar meta padrão

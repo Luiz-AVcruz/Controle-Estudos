@@ -1,4 +1,5 @@
 import {
+  dailyGoalLabel,
   dailyGoalStatus,
   dayStudy,
   duration,
@@ -101,20 +102,13 @@ export function reviewMarkdown(data: Data, day: Day, review: DayReview, today: D
   ];
 
   if (subjectIds.size) {
-    const goalsBySubject = new Map<number, number>();
-    for (const goal of daily.goals) {
-      goalsBySubject.set(goal.subject, (goalsBySubject.get(goal.subject) ?? 0) + goal.minutes);
-    }
+    const goalsBySubject = new Map(daily.goals.map(({ subject, minutes }) => [subject, minutes * 60]));
     const rows = [...subjectIds]
       .sort((a, b) => subjectName(data, a).localeCompare(subjectName(data, b), 'pt-BR'))
       .map((id) => {
         const studied = daily.timeBySubject.get(id) ?? 0;
         const goal = goalsBySubject.get(id);
-        const remaining = goal === undefined ? 0 : goal * 60 - studied;
-        const progress =
-          goal === undefined
-            ? ''
-            : ` · Meta de ${duration(goal * 60)} ${remaining > 0 ? `(faltam ${duration(remaining)})` : '(atingida)'}`;
+        const progress = goal ? ` · Meta de ${duration(goal)} (${dailyGoalLabel(goal, studied, day, today)})` : '';
         return `- **${literal(subjectName(data, id))}** — ${duration(studied)}${progress}`;
       });
     sections.push(`## Matérias e metas\n\n${rows.join('\n')}`);

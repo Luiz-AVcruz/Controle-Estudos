@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { dailyGoalStatus, dayStudy, duration, fullDayLabel, localToday, sessionTime } from './study';
+import { dailyGoalLabel, dailyGoalStatus, dayStudy, duration, fullDayLabel, localToday, sessionTime } from './study';
 import type { Data, Day } from './study';
 import { reviewMarkdown } from './review-export';
 import type { DayReview } from './review-export';
@@ -16,14 +16,12 @@ const audioTypes = {
 } satisfies Record<NonNullable<DayReview['audio']>, string>;
 
 function ReviewContext({ data, day }: { data: Data; day: Day }) {
-  const { sessions, timeBySubject, studyTime, dailyTarget, remaining, goals, exercises, tasks } = dayStudy(
-    data,
-    day,
-    0,
-  );
+  const { sessions, timeBySubject, studyTime, dailyTarget, goals, exercises, tasks } = dayStudy(data, day, 0);
   const today = localToday();
   const outcome = dailyGoalStatus(dailyTarget, studyTime, day, today);
-  const subjects = data.subjects.filter((subject) => timeBySubject.has(subject.id));
+  const subjects = data.subjects.filter(
+    (subject) => timeBySubject.has(subject.id) || goals.some((goal) => goal.subject === subject.id),
+  );
   const pending = [
     ...exercises.filter(({ done }) => !done || done > day).map(({ id, title }) => ({ key: `exercise-${id}`, title })),
     ...tasks.filter(({ done }) => !done).map(({ id, title }) => ({ key: `task-${id}`, title })),
@@ -41,19 +39,23 @@ function ReviewContext({ data, day }: { data: Data; day: Day }) {
               : `Meta do dia de ${duration(dailyTarget)}`}
         </p>
       )}
-      {goals.length > 0 && (
-        <p className="muted">
-          {remaining ? `Faltam ${duration(remaining)} nas metas por matéria` : 'Metas por matéria atingidas'}
-        </p>
-      )}
       {subjects.length > 0 && (
         <ul className="review-subjects" aria-label="Tempo por matéria">
-          {subjects.map((subject) => (
-            <li key={subject.id}>
-              <span>{subject.name}</span>
-              <span className="figures">{duration(timeBySubject.get(subject.id) ?? 0)}</span>
-            </li>
-          ))}
+          {subjects.map((subject) => {
+            const studied = timeBySubject.get(subject.id) ?? 0;
+            const target = (goals.find((goal) => goal.subject === subject.id)?.minutes ?? 0) * 60;
+            return (
+              <li key={subject.id}>
+                <span>{subject.name}</span>
+                <span className="figures">{duration(studied)}</span>
+                {target > 0 && (
+                  <small>
+                    Meta de {duration(target)} · {dailyGoalLabel(target, studied, day, today)}
+                  </small>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {sessions.length > 0 && (

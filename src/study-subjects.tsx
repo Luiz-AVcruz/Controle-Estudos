@@ -1,0 +1,227 @@
+import { useRef, useState } from 'react';
+import type { PointerEvent } from 'react';
+import { dailyGoalStatus, duration } from './study';
+import type { Data, Day, Subject } from './study';
+
+export function StudySubjects({
+  subjects,
+  goals,
+  timeBySubject,
+  day,
+  today,
+  sessionOpen,
+  add,
+  editGoal,
+  start,
+  move,
+}: {
+  subjects: Subject[];
+  goals: Data['goals'];
+  timeBySubject: Map<number, number>;
+  day: Day;
+  today: Day;
+  sessionOpen: boolean;
+  add: () => void;
+  editGoal: (subject: Subject) => void;
+  start: (id: number, opener: HTMLButtonElement) => void;
+  move: (id: number, before: number | null) => Promise<boolean>;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  const pointer = useRef<{ id: number; subject: number; x: number; y: number } | undefined>(undefined);
+  const moved = useRef(false);
+  const [drag, setDrag] = useState<{ id: number; x: number; y: number; position?: number }>();
+  const [announcement, setAnnouncement] = useState('');
+  const draggedIndex = subjects.findIndex((subject) => subject.id === drag?.id);
+  const insertion = drag?.position !== draggedIndex && drag?.position !== draggedIndex + 1 ? drag?.position : undefined;
+
+  function insertionIndex(x: number, y: number) {
+    const element = list.current;
+    if (!element) return;
+    const bounds = element.getBoundingClientRect();
+    if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return;
+    const rows = Array.from(element.children);
+    const index = rows.findIndex((row) => {
+      const { top, height } = row.getBoundingClientRect();
+      return y < top + height / 2;
+    });
+    return index === -1 ? rows.length : index;
+  }
+
+  function beginDrag(event: PointerEvent<HTMLElement>, subject: number) {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    pointer.current = { id: event.pointerId, subject, x: event.clientX, y: event.clientY };
+    moved.current = false;
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveDrag(event: PointerEvent<HTMLElement>) {
+    const from = pointer.current;
+    if (from?.id !== event.pointerId) return;
+    const { clientX: x, clientY: y } = event;
+    if (!moved.current && Math.hypot(x - from.x, y - from.y) < 6) return;
+    moved.current = true;
+    const menu = event.currentTarget.closest('details')!;
+    menu.open = false;
+    setDrag({ id: from.subject, x, y, position: insertionIndex(x, y) });
+  }
+
+  function cancelDrag() {
+    pointer.current = undefined;
+    setDrag(undefined);
+  }
+
+  function endDrag(event: PointerEvent<HTMLElement>) {
+    const from = pointer.current;
+    if (from?.id !== event.pointerId) return;
+    const position = moved.current ? insertionIndex(event.clientX, event.clientY) : undefined;
+    cancelDrag();
+    if (position !== undefined) void place(from.subject, position);
+  }
+
+  async function place(id: number, position: number) {
+    const from = subjects.findIndex((subject) => subject.id === id);
+    if (position === from || position === from + 1) return;
+    if (await move(id, subjects[position]?.id ?? null)) {
+      const destination = position > from ? position : position + 1;
+      setAnnouncement(`${subjects[from].name} movida para a posição ${destination}.`);
+      requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-subject="${id}"] summary`)?.focus());
+    }
+  }
+
+  return (
+    <section className="surface desk-subjects" aria-labelledby="desk-subjects">
+      <div className="between surface-head">
+        <h3 id="desk-subjects">Matérias</h3>
+        <button type="button" className="text-action" onClick={add}>
+          Nova matéria
+        </button>
+      </div>
+      {!subjects.length && <p className="muted">Adicione uma matéria para começar a cronometrar.</p>}
+      <ul className="subject-list" role="list" ref={list} data-dragging={!!drag || undefined}>
+        {subjects.map((subject, index) => {
+          const target = (goals.find((goal) => goal.subject === subject.id)?.minutes ?? 0) * 60;
+          const time = timeBySubject.get(subject.id) ?? 0;
+          const outcome = dailyGoalStatus(target, time, day, today);
+          const slot =
+            insertion === index
+              ? 'before'
+              : insertion === subjects.length && index === subjects.length - 1
+                ? 'after'
+                : undefined;
+
+          return (
+            <li
+              className="subject"
+              key={subject.id}
+              data-subject={subject.id}
+              data-dragging={drag?.id === subject.id || undefined}
+              data-insertion={slot}
+            >
+              {subjects.length > 1 && (
+                <details
+                  className="item-menu subject-grip"
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && (event.currentTarget.open || drag)) {
+                      event.preventDefault();
+                      cancelDrag();
+                      event.currentTarget.open = false;
+                      event.currentTarget.querySelector('summary')?.focus();
+                    }
+                  }}
+                >
+                  <summary
+                    aria-label={`Mover ${subject.name}`}
+                    title="Arraste para mover"
+                    onPointerDown={(event) => beginDrag(event, subject.id)}
+                    onPointerMove={moveDrag}
+                    onPointerUp={endDrag}
+                    onPointerCancel={cancelDrag}
+                    onLostPointerCapture={cancelDrag}
+                    onClick={(event) => {
+                      if (event.detail > 0 && moved.current) event.preventDefault();
+                      moved.current = false;
+                    }}
+                  >
+                    <span className="grip-dots" aria-hidden="true" />
+                  </summary>
+                  <div className="item-options" role="group" aria-label={`Posição de ${subject.name}`}>
+                    {[
+                      { label: 'Mover para cima', enabled: index > 0, position: index - 1 },
+                      { label: 'Mover para baixo', enabled: index < subjects.length - 1, position: index + 2 },
+                    ].map(({ label, enabled, position }) => (
+                      <button
+                        key={label}
+                        type="button"
+                        disabled={!enabled}
+                        onClick={(event) => {
+                          const menu = event.currentTarget.closest('details')!;
+                          menu.open = false;
+                          menu.querySelector('summary')?.focus();
+                          void place(subject.id, position);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              )}
+              <div className="subject-info">
+                <strong>{subject.name}</strong>
+                <div className="subject-meta">
+                  <button
+                    type="button"
+                    className="text-action"
+                    aria-label={`${target ? 'Editar' : 'Definir'} meta de ${subject.name}`}
+                    onClick={() => editGoal(subject)}
+                  >
+                    {target ? `Meta de ${duration(target)}` : 'Definir meta'}
+                  </button>
+                  {outcome && outcome !== 'pending' && (
+                    <span className="goal-outcome" data-outcome={outcome}>
+                      {outcome === 'met' ? 'Cumprida' : 'Não cumprida'}
+                    </span>
+                  )}
+                </div>
+                {target > 0 && (
+                  <progress
+                    aria-label={`Progresso da meta de ${subject.name}`}
+                    max={target}
+                    value={Math.min(time, target)}
+                  />
+                )}
+              </div>
+              <strong className="subject-time figures">{duration(time)}</strong>
+              <button
+                type="button"
+                className="subject-start"
+                disabled={sessionOpen}
+                aria-label={`Iniciar sessão de ${subject.name}${day === today ? '' : ' hoje'}`}
+                onClick={(event) => start(subject.id, event.currentTarget)}
+              >
+                {day === today ? 'Iniciar' : 'Iniciar hoje'}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {drag && draggedIndex !== -1 && (
+        <div
+          aria-hidden="true"
+          className="subject-drag-preview"
+          style={{ left: Math.max(8, Math.min(drag.x + 10, window.innerWidth - 178)), top: Math.max(4, drag.y - 42) }}
+        >
+          {subjects[draggedIndex].name}
+        </div>
+      )}
+      <span className="sr-only" role="status">
+        {announcement}
+      </span>
+    </section>
+  );
+}

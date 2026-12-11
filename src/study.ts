@@ -2,11 +2,12 @@ export type Day = string;
 export type Subject = { id: number; name: string };
 type Exercise = { id: number; subject: number; title: string; done: Day | null };
 type Attempt = { exercise: number; seconds: number };
+type DailyGoalDefault = { day: Day; minutes?: number; weekdays?: number[]; subject?: number; month?: Day };
 export type Session = { id: number; day: Day; subject: number; attempts: Attempt[]; other: number; note?: string };
 export type Data = {
   subjects: Subject[];
   goals: { day: Day; subject: number; minutes: number }[];
-  daily_goal_defaults?: { day: Day; minutes: number }[];
+  daily_goal_defaults?: DailyGoalDefault[];
   daily_goal_overrides?: { day: Day; minutes: number }[];
   exercises: Exercise[];
   planned: { day: Day; exercise: number }[];
@@ -135,12 +136,47 @@ export function periodBuckets(range: Range, period: Period): Range[] {
 
 const contains = (range: Range, day: Day) => range.start <= day && day < range.end;
 
-export function defaultDailyGoal(data: Data, day: Day): number {
-  let latest: { day: Day; minutes: number } | undefined;
+function defaultsForDay(data: Data, day: Day) {
+  const week = new Map<number | undefined, DailyGoalDefault>();
+  const month = new Map<number | undefined, DailyGoalDefault>();
+  const monthStart = startOfMonth(day);
   for (const goal of data.daily_goal_defaults ?? []) {
-    if (goal.day <= day && (!latest || goal.day >= latest.day)) latest = goal;
+    if (goal.day > day || (goal.month && goal.month !== monthStart)) continue;
+    const latest = goal.month ? month : week;
+    const previous = latest.get(goal.subject);
+    if (!previous || goal.day >= previous.day) latest.set(goal.subject, goal);
   }
-  return latest?.minutes ?? 0;
+  return { week, month };
+}
+
+function minutesOn(goal: DailyGoalDefault | undefined, day: Day): number | undefined {
+  return goal?.weekdays?.[(asUTC(day).getUTCDay() + 6) % 7] ?? goal?.minutes;
+}
+
+export function scheduledGoalWeek(data: Data, day: Day, subject?: number, useMonth = false) {
+  const { week, month } = defaultsForDay(data, day);
+  const monthly = month.get(subject);
+  const monthOverride = monthly?.weekdays !== undefined || monthly?.minutes !== undefined;
+  const goal = useMonth && monthOverride ? monthly : week.get(subject);
+  return { weekdays: goal?.weekdays ?? Array<number>(7).fill(goal?.minutes ?? 0), monthOverride };
+}
+
+export function defaultDailyGoal(data: Data, day: Day, subject?: number): number {
+  const { week, month } = defaultsForDay(data, day);
+  return minutesOn(month.get(subject), day) ?? minutesOn(week.get(subject), day) ?? 0;
+}
+
+function subjectGoals(data: Data, day: Day): Data['goals'] {
+  const { week, month } = defaultsForDay(data, day);
+  const adjustments = new Map<number, number>();
+  for (const goal of data.goals) {
+    if (goal.day === day) adjustments.set(goal.subject, goal.minutes);
+  }
+  return data.subjects.flatMap(({ id: subject }) => {
+    const minutes =
+      adjustments.get(subject) ?? minutesOn(month.get(subject), day) ?? minutesOn(week.get(subject), day) ?? 0;
+    return minutes > 0 ? [{ subject, day, minutes }] : [];
+  });
 }
 
 export function dailyGoal(data: Data, day: Day): number {
@@ -160,9 +196,22 @@ export function dailyGoalStatus(
   return day < today ? 'missed' : 'pending';
 }
 
+export function dailyGoalLabel(target: number, studied: number, day: Day, today: Day): string {
+  switch (dailyGoalStatus(target, studied, day, today)) {
+    case 'met':
+      return 'Cumprida';
+    case 'missed':
+      return `Não cumprida · faltaram ${duration(target - studied)}`;
+    case 'pending':
+      return day > today ? 'Planejada' : `Faltam ${duration(target - studied)}`;
+    case null:
+      return 'Sem meta';
+  }
+}
+
 export function dayStudy(data: Data, day: Day, live: number) {
   const sessions = data.sessions.filter((session) => session.day === day);
-  const goals = data.goals.filter((goal) => goal.day === day);
+  const goals = subjectGoals(data, day);
   const planned = new Set(data.planned.filter((entry) => entry.day === day).map((entry) => entry.exercise));
   const exercises = data.exercises.filter((exercise) => planned.has(exercise.id));
   const tasks = data.tasks.filter((task) => task.day === day);
@@ -184,8 +233,6 @@ export function dayStudy(data: Data, day: Day, live: number) {
     timeByExercise,
     studyTime: sum([...timeBySubject.values()]),
     dailyTarget: dailyGoal(data, day) * 60,
-    goalTime: sum(goals.map((goal) => goal.minutes * 60)),
-    remaining: sum(goals.map((goal) => Math.max(0, goal.minutes * 60 - (timeBySubject.get(goal.subject) ?? 0)))),
   };
 }
 
@@ -202,7 +249,7 @@ export function calendarActivity(data: Data, range: Range, live: number) {
   }
 
   const plannedDays = new Set<Day>();
-  for (const entries of [data.goals, data.planned, data.tasks]) {
+  for (const entries of [data.goals.filter((goal) => goal.minutes > 0), data.planned, data.tasks]) {
     for (const { day } of entries) {
       if (contains(range, day)) plannedDays.add(day);
     }
@@ -221,9 +268,11 @@ export function studyReport(data: Data, range: Range, live: number, subjectId?: 
   );
   const timeByDay = new Map<Day, number>();
 
-  for (const goal of data.goals) {
-    const row = totals.get(goal.subject);
-    if (row && contains(range, goal.day)) row.planned += goal.minutes * 60;
+  for (let day = range.start; day < range.end; day = shift(day, 1)) {
+    for (const goal of subjectGoals(data, day)) {
+      const row = totals.get(goal.subject);
+      if (row) row.planned += goal.minutes * 60;
+    }
   }
 
   for (const session of data.sessions) {

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -36,7 +36,22 @@ struct Goal {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DailyGoalDefault {
     day: NaiveDate,
-    minutes: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weekdays: Option<[u32; 7]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<Id>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    month: Option<NaiveDate>,
+}
+
+impl DailyGoalDefault {
+    fn minutes_on(&self, day: NaiveDate) -> Option<u32> {
+        self.weekdays
+            .map(|weekdays| weekdays[day.weekday().num_days_from_monday() as usize])
+            .or(self.minutes)
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct DailyGoalOverride {
@@ -91,8 +106,10 @@ pub enum Action {
     Subject {
         name: String,
     },
-    DailyGoalDefault {
-        minutes: u32,
+    GoalSchedule {
+        subject: Option<Id>,
+        month: Option<NaiveDate>,
+        weekdays: Option<[u32; 7]>,
     },
     DailyGoalOverride {
         day: NaiveDate,
@@ -100,12 +117,12 @@ pub enum Action {
     },
     MoveSubject {
         id: Id,
-        direction: String,
+        before: Option<Id>,
     },
     Goal {
         day: NaiveDate,
         subject: Id,
-        minutes: u32,
+        minutes: Option<u32>,
     },
     Task {
         day: NaiveDate,
@@ -236,18 +253,29 @@ impl Data {
             .ok_or("Matéria não encontrada.".into())
     }
 
-    fn daily_goal_minutes(&self, day: NaiveDate) -> Option<u32> {
-        self.daily_goal_overrides
-            .iter()
-            .find(|goal| goal.day == day)
-            .map(|goal| goal.minutes)
-            .or_else(|| {
-                self.daily_goal_defaults
-                    .iter()
-                    .filter(|goal| goal.day <= day)
-                    .max_by_key(|goal| goal.day)
-                    .map(|goal| goal.minutes)
-            })
+    fn goal_minutes(&self, day: NaiveDate, subject: Option<Id>) -> Option<u32> {
+        let adjustment = match subject {
+            Some(id) => self
+                .goals
+                .iter()
+                .rfind(|goal| goal.day == day && goal.subject == id)
+                .map(|goal| goal.minutes),
+            None => self
+                .daily_goal_overrides
+                .iter()
+                .find(|goal| goal.day == day)
+                .map(|goal| goal.minutes),
+        };
+        let scheduled_minutes = |month| {
+            self.daily_goal_defaults
+                .iter()
+                .filter(|goal| goal.subject == subject && goal.month == month && goal.day <= day)
+                .max_by_key(|goal| goal.day)
+                .and_then(|goal| goal.minutes_on(day))
+        };
+        adjustment
+            .or_else(|| scheduled_minutes(day.with_day(1)))
+            .or_else(|| scheduled_minutes(None))
     }
 
     fn add_session(&mut self, day: NaiveDate, subject: Id, other: u64) -> Result<Id> {
@@ -275,68 +303,38 @@ impl Data {
     }
 
     pub fn pending_goals(&self, day: NaiveDate, live: u64) -> Vec<(String, u64)> {
-        let mut pending = Vec::new();
-        if let Some(minutes) = self.daily_goal_minutes(day).filter(|minutes| *minutes > 0) {
-            let studied = self
-                .sessions
+        let mut studied_by_subject = std::collections::HashMap::<Id, u64>::new();
+        let active_session = self.active.as_ref().map(|active| active.session);
+        let mut studied_total = 0u64;
+        for session in self.sessions.iter().filter(|session| session.day == day) {
+            let elapsed = if active_session == Some(session.id) {
+                live
+            } else {
+                0
+            };
+            let studied = session
+                .attempts
                 .iter()
-                .filter(|session| session.day == day)
-                .map(|session| {
-                    session.other.saturating_add(
-                        session
-                            .attempts
-                            .iter()
-                            .map(|attempt| attempt.seconds)
-                            .fold(0, u64::saturating_add),
-                    )
-                })
-                .fold(0, u64::saturating_add);
-            let live_session = self.active.as_ref().and_then(|active| {
-                self.sessions
-                    .iter()
-                    .find(|session| session.id == active.session && session.day == day)
-            });
-            let studied = studied.saturating_add(if live_session.is_some() { live } else { 0 });
-            let remaining = (u64::from(minutes) * 60).saturating_sub(studied);
-            if remaining > 0 {
-                pending.push(("Meta do dia".into(), remaining));
+                .map(|attempt| attempt.seconds)
+                .fold(session.other, u64::saturating_add)
+                .saturating_add(elapsed);
+            let subject_total = studied_by_subject.entry(session.subject).or_default();
+            *subject_total = subject_total.saturating_add(studied);
+            studied_total = studied_total.saturating_add(studied);
+        }
+
+        let mut pending = Vec::new();
+        let daily_target = u64::from(self.goal_minutes(day, None).unwrap_or(0)) * 60;
+        if daily_target > studied_total {
+            pending.push(("Meta do dia".into(), daily_target - studied_total));
+        }
+        for subject in &self.subjects {
+            let target = u64::from(self.goal_minutes(day, Some(subject.id)).unwrap_or(0)) * 60;
+            let studied = studied_by_subject.get(&subject.id).copied().unwrap_or(0);
+            if target > studied {
+                pending.push((subject.name.clone(), target - studied));
             }
         }
-        pending.extend(
-            self.goals
-                .iter()
-                .filter(|goal| goal.day == day)
-                .filter_map(|goal| {
-                    let subject = self
-                        .subjects
-                        .iter()
-                        .find(|subject| subject.id == goal.subject)?;
-                    let studied: u64 = self
-                        .sessions
-                        .iter()
-                        .filter(|session| session.day == day && session.subject == goal.subject)
-                        .map(|session| {
-                            session.other
-                                + session
-                                    .attempts
-                                    .iter()
-                                    .map(|attempt| attempt.seconds)
-                                    .sum::<u64>()
-                                + if self
-                                    .active
-                                    .as_ref()
-                                    .is_some_and(|active| active.session == session.id)
-                                {
-                                    live
-                                } else {
-                                    0
-                                }
-                        })
-                        .sum();
-                    let remaining = (u64::from(goal.minutes) * 60).saturating_sub(studied);
-                    (remaining > 0).then(|| (subject.name.clone(), remaining))
-                }),
-        );
         pending
     }
 
@@ -359,14 +357,42 @@ impl Data {
                 let id = self.id()?;
                 self.subjects.push(Subject { id, name });
             }
-            Action::DailyGoalDefault { minutes } => {
-                if minutes > MAX_GOAL_MINUTES {
-                    return Err("Use uma meta de até 1.440 minutos.".into());
+            Action::GoalSchedule {
+                subject,
+                month,
+                weekdays,
+            } => {
+                if let Some(id) = subject {
+                    self.subject(id)?;
                 }
-                let day = now.date_naive();
-                self.daily_goal_defaults.retain(|goal| goal.day != day);
-                self.daily_goal_defaults
-                    .push(DailyGoalDefault { day, minutes });
+                let today = now.date_naive();
+                if let Some(month) = month {
+                    validate_day(month)?;
+                    if month.day() != 1 || today.with_day(1).is_some_and(|current| month < current)
+                    {
+                        return Err("Escolha o mês atual ou um mês futuro.".into());
+                    }
+                }
+                let day = month.map_or(today, |month| month.max(today));
+                validate_day(day)?;
+                if weekdays.is_none() && month.is_none() {
+                    return Err("Informe os minutos da semana.".into());
+                }
+                if weekdays
+                    .is_some_and(|days| days.iter().any(|minutes| *minutes > MAX_GOAL_MINUTES))
+                {
+                    return Err("Use uma meta de até 1.440 minutos por dia.".into());
+                }
+                self.daily_goal_defaults.retain(|goal| {
+                    goal.day != day || goal.subject != subject || goal.month != month
+                });
+                self.daily_goal_defaults.push(DailyGoalDefault {
+                    day,
+                    minutes: None,
+                    weekdays,
+                    subject,
+                    month,
+                });
                 self.daily_goal_defaults.sort_by_key(|goal| goal.day);
             }
             Action::DailyGoalOverride { day, minutes } => {
@@ -381,21 +407,23 @@ impl Data {
                     self.daily_goal_overrides.sort_by_key(|goal| goal.day);
                 }
             }
-            Action::MoveSubject { id, direction } => {
+            Action::MoveSubject { id, before } => {
                 let index = self
                     .subjects
                     .iter()
                     .position(|subject| subject.id == id)
                     .ok_or("Matéria não encontrada.")?;
-                let destination = match direction.as_str() {
-                    "up" => index
-                        .checked_sub(1)
-                        .ok_or("A matéria já está no início da lista.")?,
-                    "down" if index + 1 < self.subjects.len() => index + 1,
-                    "down" => return Err("A matéria já está no fim da lista.".into()),
-                    _ => return Err("Direção de movimentação inválida.".into()),
+                let destination = match before {
+                    Some(id) => self
+                        .subjects
+                        .iter()
+                        .position(|subject| subject.id == id)
+                        .ok_or("A posição escolhida não existe mais.")?,
+                    None => self.subjects.len(),
                 };
-                self.subjects.swap(index, destination);
+                let destination = destination - usize::from(destination > index);
+                let subject = self.subjects.remove(index);
+                self.subjects.insert(destination, subject);
             }
             Action::Goal {
                 day,
@@ -403,11 +431,12 @@ impl Data {
                 minutes,
             } => {
                 self.subject(subject)?;
-                if minutes > 1440 {
+                validate_day(day)?;
+                if minutes.is_some_and(|minutes| minutes > MAX_GOAL_MINUTES) {
                     return Err("Use uma meta de até 1.440 minutos.".into());
                 }
                 self.goals.retain(|g| g.day != day || g.subject != subject);
-                if minutes > 0 {
+                if let Some(minutes) = minutes {
                     self.goals.push(Goal {
                         day,
                         subject,
@@ -756,7 +785,7 @@ impl Data {
         let unique_daily_goal_defaults = self
             .daily_goal_defaults
             .iter()
-            .map(|goal| goal.day)
+            .map(|goal| (goal.day, goal.subject, goal.month))
             .collect::<HashSet<_>>()
             .len()
             == self.daily_goal_defaults.len();
@@ -782,12 +811,22 @@ impl Data {
             && self
                 .goals
                 .iter()
-                .all(|g| g.minutes > 0 && g.minutes <= 1440 && self.subject(g.subject).is_ok())
+                .all(|g| g.minutes <= MAX_GOAL_MINUTES && self.subject(g.subject).is_ok())
             && unique_daily_goal_defaults
-            && self
-                .daily_goal_defaults
-                .iter()
-                .all(|goal| validate_day(goal.day).is_ok() && goal.minutes <= MAX_GOAL_MINUTES)
+            && self.daily_goal_defaults.iter().all(|goal| {
+                let valid_minutes = match (goal.weekdays, goal.minutes) {
+                    (Some(days), None) => days.iter().all(|minutes| *minutes <= MAX_GOAL_MINUTES),
+                    (None, Some(minutes)) => minutes <= MAX_GOAL_MINUTES,
+                    (None, None) => goal.month.is_some(),
+                    (Some(_), Some(_)) => false,
+                };
+                valid_minutes
+                    && validate_day(goal.day).is_ok()
+                    && goal.subject.is_none_or(|id| self.subject(id).is_ok())
+                    && goal
+                        .month
+                        .is_none_or(|month| goal.day.with_day(1) == Some(month))
+            })
             && unique_daily_goal_overrides
             && self
                 .daily_goal_overrides
@@ -829,35 +868,41 @@ mod tests {
     use super::*;
     use chrono::{Duration, TimeZone};
 
+    fn uniform_goal(subject: Option<Id>, minutes: u32) -> Action {
+        Action::GoalSchedule {
+            subject,
+            month: None,
+            weekdays: Some([minutes; 7]),
+        }
+    }
+
     #[test]
     fn daily_goal_defaults_keep_history_and_zero_disables_future_days() {
         let first = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
         let third = first + Duration::days(2);
         let fifth = first + Duration::days(4);
-        let mut data = Data::default();
-        data.apply(Action::DailyGoalDefault { minutes: 60 }, first, None)
-            .unwrap();
-        data.apply(Action::DailyGoalDefault { minutes: 90 }, third, None)
-            .unwrap();
-        data.apply(Action::DailyGoalDefault { minutes: 0 }, fifth, None)
-            .unwrap();
+        let mut data: Data =
+            serde_json::from_str(r#"{"daily_goal_defaults":[{"day":"2026-05-12","minutes":60}]}"#)
+                .unwrap();
+        data.apply(uniform_goal(None, 90), third, None).unwrap();
+        data.apply(uniform_goal(None, 0), fifth, None).unwrap();
 
-        assert_eq!(data.daily_goal_minutes(first.date_naive()), Some(60));
+        assert_eq!(data.goal_minutes(first.date_naive(), None), Some(60));
         assert_eq!(
-            data.daily_goal_minutes((first + Duration::days(1)).date_naive()),
+            data.goal_minutes((first + Duration::days(1)).date_naive(), None),
             Some(60)
         );
-        assert_eq!(data.daily_goal_minutes(third.date_naive()), Some(90));
-        assert_eq!(data.daily_goal_minutes(fifth.date_naive()), Some(0));
+        assert_eq!(data.goal_minutes(third.date_naive(), None), Some(90));
+        assert_eq!(data.goal_minutes(fifth.date_naive(), None), Some(0));
         assert_eq!(
             data.daily_goal_defaults
                 .iter()
-                .map(|goal| (goal.day, goal.minutes))
+                .map(|goal| (goal.day, goal.minutes_on(goal.day)))
                 .collect::<Vec<_>>(),
             vec![
-                (first.date_naive(), 60),
-                (third.date_naive(), 90),
-                (fifth.date_naive(), 0)
+                (first.date_naive(), Some(60)),
+                (third.date_naive(), Some(90)),
+                (fifth.date_naive(), Some(0))
             ]
         );
         assert_eq!(
@@ -875,8 +920,7 @@ mod tests {
         let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
         let day = now.date_naive().succ_opt().unwrap();
         let mut data = Data::default();
-        data.apply(Action::DailyGoalDefault { minutes: 60 }, now, None)
-            .unwrap();
+        data.apply(uniform_goal(None, 60), now, None).unwrap();
         data.apply(
             Action::DailyGoalOverride {
                 day,
@@ -886,11 +930,11 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(data.daily_goal_minutes(day), Some(0));
+        assert_eq!(data.goal_minutes(day, None), Some(0));
 
         data.apply(Action::DailyGoalOverride { day, minutes: None }, now, None)
             .unwrap();
-        assert_eq!(data.daily_goal_minutes(day), Some(60));
+        assert_eq!(data.goal_minutes(day, None), Some(60));
         assert!(data
             .apply(
                 Action::DailyGoalOverride {
@@ -913,12 +957,165 @@ mod tests {
             .is_err());
         data.validate().unwrap();
 
-        let mut duplicate = Data::default();
-        duplicate.daily_goal_defaults = vec![
-            DailyGoalDefault { day, minutes: 30 },
-            DailyGoalDefault { day, minutes: 60 },
-        ];
+        let mut duplicate = data.clone();
+        duplicate
+            .daily_goal_defaults
+            .push(data.daily_goal_defaults[0].clone());
         assert!(duplicate.validate().is_err());
+    }
+
+    #[test]
+    fn recurring_subject_goals_follow_their_date_and_include_exceptions_in_reminders() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let today = now.date_naive();
+        let next = now + Duration::days(1);
+        let next_day = next.date_naive();
+        let mut data = Data::default();
+        for name in ["Música", "Programação", "Inglês"] {
+            data.apply(Action::Subject { name: name.into() }, now, None)
+                .unwrap();
+        }
+        for (subject, minutes) in [(None, 60), (Some(1), 30), (Some(2), 45)] {
+            data.apply(uniform_goal(subject, minutes), now, None)
+                .unwrap();
+        }
+        data.apply(uniform_goal(Some(1), 20), next, None).unwrap();
+        data.apply(
+            Action::Manual {
+                day: today,
+                subject: 1,
+                seconds: 2100,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(data.goal_minutes(today.pred_opt().unwrap(), Some(1)), None);
+        assert_eq!(data.goal_minutes(today, Some(1)), Some(30));
+        assert_eq!(data.goal_minutes(next_day, Some(1)), Some(20));
+        assert_eq!(data.goal_minutes(next_day, Some(2)), Some(45));
+        assert_eq!(data.goal_minutes(next_day, Some(3)), None);
+        assert_eq!(
+            data.pending_goals(today, 0),
+            vec![("Meta do dia".into(), 1500), ("Programação".into(), 2700)]
+        );
+
+        data.apply(
+            Action::Goal {
+                day: next_day,
+                subject: 1,
+                minutes: Some(0),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        let mut restored: Data =
+            serde_json::from_str(&serde_json::to_string(&data).unwrap()).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(
+            restored.pending_goals(next_day, 0),
+            vec![("Meta do dia".into(), 3600), ("Programação".into(), 2700)]
+        );
+        restored
+            .apply(
+                Action::Goal {
+                    day: next_day,
+                    subject: 1,
+                    minutes: None,
+                },
+                now,
+                None,
+            )
+            .unwrap();
+        assert_eq!(restored.goal_minutes(next_day, Some(1)), Some(20));
+
+        restored
+            .apply(uniform_goal(Some(2), 0), next, None)
+            .unwrap();
+        assert_eq!(restored.goal_minutes(next_day, Some(2)), Some(0));
+        assert_eq!(restored.goal_minutes(today, Some(2)), Some(45));
+        assert!(restored
+            .apply(uniform_goal(Some(999), 10), now, None)
+            .is_err());
+    }
+
+    #[test]
+    fn schedules_skip_weekends_and_preserve_the_past_when_a_month_returns_to_the_week() {
+        let now = Local.with_ymd_and_hms(2026, 5, 11, 10, 0, 0).unwrap();
+        let june = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+        let mut data = Data::default();
+        data.apply(
+            Action::Subject {
+                name: "Piano".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::GoalSchedule {
+                subject: Some(1),
+                month: None,
+                weekdays: Some([30, 45, 30, 45, 30, 0, 0]),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::GoalSchedule {
+                subject: Some(1),
+                month: Some(june),
+                weekdays: Some([20, 20, 20, 20, 20, 0, 10]),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        let sunday = june + Duration::days(6);
+        assert!(data
+            .pending_goals(now.date_naive() + Duration::days(6), 0)
+            .is_empty());
+        assert_eq!(data.pending_goals(sunday, 0), vec![("Piano".into(), 600)]);
+        assert_eq!(
+            data.goal_minutes(june + Duration::days(35), Some(1)),
+            Some(30)
+        );
+
+        let reset = Local.with_ymd_and_hms(2026, 6, 8, 10, 0, 0).unwrap();
+        data.apply(
+            Action::GoalSchedule {
+                subject: Some(1),
+                month: Some(june),
+                weekdays: None,
+            },
+            reset,
+            None,
+        )
+        .unwrap();
+        let restored: Data = serde_json::from_str(&serde_json::to_string(&data).unwrap()).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored.goal_minutes(sunday, Some(1)), Some(10));
+        assert_eq!(restored.goal_minutes(reset.date_naive(), Some(1)), Some(30));
+        assert_eq!(
+            restored.goal_minutes(reset.date_naive() + Duration::days(1), Some(1)),
+            Some(45)
+        );
+        assert!(data
+            .apply(
+                Action::GoalSchedule {
+                    subject: Some(1),
+                    month: Some(june - Duration::days(31)),
+                    weekdays: Some([0; 7])
+                },
+                reset,
+                None
+            )
+            .is_err());
+        assert!(data
+            .apply(uniform_goal(Some(1), MAX_GOAL_MINUTES + 1), reset, None)
+            .is_err());
     }
 
     #[test]
@@ -934,7 +1131,7 @@ mod tests {
             Action::Goal {
                 day,
                 subject: 2,
-                minutes: 25,
+                minutes: Some(25),
             },
             now,
             None,
@@ -954,7 +1151,7 @@ mod tests {
         data.apply(
             Action::MoveSubject {
                 id: 2,
-                direction: "up".into(),
+                before: Some(1),
             },
             now,
             None,
@@ -967,23 +1164,29 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![2, 1, 3]
         );
+        data.apply(
+            Action::MoveSubject {
+                id: 2,
+                before: None,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            data.subjects
+                .iter()
+                .map(|subject| subject.id)
+                .collect::<Vec<_>>(),
+            vec![1, 3, 2]
+        );
         assert_eq!(data.goals[0].subject, 2);
         assert_eq!(data.sessions[0].subject, 2);
         assert!(data
             .apply(
                 Action::MoveSubject {
                     id: 2,
-                    direction: "up".into(),
-                },
-                now,
-                None,
-            )
-            .is_err());
-        assert!(data
-            .apply(
-                Action::MoveSubject {
-                    id: 2,
-                    direction: "sideways".into(),
+                    before: Some(99),
                 },
                 now,
                 None,
@@ -1001,13 +1204,12 @@ mod tests {
             data.apply(Action::Subject { name: name.into() }, now, None)
                 .unwrap();
         }
-        data.apply(Action::DailyGoalDefault { minutes: 10 }, now, None)
-            .unwrap();
+        data.apply(uniform_goal(None, 10), now, None).unwrap();
         data.apply(
             Action::Goal {
                 day,
                 subject: 1,
-                minutes: 5,
+                minutes: Some(5),
             },
             now,
             None,
@@ -1119,7 +1321,7 @@ mod tests {
             Action::Goal {
                 day,
                 subject: 1,
-                minutes: 45,
+                minutes: Some(45),
             },
             now,
             None,
@@ -1707,7 +1909,7 @@ mod tests {
                 Action::Goal {
                     day,
                     subject,
-                    minutes,
+                    minutes: Some(minutes),
                 },
                 now,
                 None,
@@ -1906,7 +2108,7 @@ mod tests {
                 Action::Goal {
                     day,
                     subject,
-                    minutes,
+                    minutes: Some(minutes),
                 },
                 now,
                 None,

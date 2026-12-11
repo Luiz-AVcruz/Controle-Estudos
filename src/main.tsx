@@ -8,21 +8,26 @@ import { Calendar, Tracking } from './period-views';
 import { HistoryExercises, HistorySessions } from './history';
 import type { HistoryEditor } from './history';
 import { DayReviewDialog } from './day-review';
+import { GoalFields } from './goal-fields';
+import type { GoalScope } from './goal-fields';
+import { StudySubjects } from './study-subjects';
 import type { DayReview } from './review-export';
 import {
   MAX_DAY,
   MIN_DAY,
   clampDay,
+  dailyGoalLabel,
   dailyGoalStatus,
   dayLabel,
   dayStudy,
-  defaultDailyGoal,
   duration,
   fullDayLabel,
   localToday,
   parseDayLabel,
+  scheduledGoalWeek,
   sessionTime,
   shift,
+  startOfMonth,
 } from './study';
 import type { Data, Day, Session, Subject } from './study';
 import './style.css';
@@ -31,9 +36,7 @@ const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url
 
 type View = 'plan' | 'calendar' | 'history' | 'tracking' | 'settings';
 type Editor =
-  | { kind: 'goal'; subject: Subject; minutes: number; day: Day }
-  | { kind: 'daily_goal'; day: Day; minutes: number; hasOverride: boolean }
-  | { kind: 'daily_goal_default'; minutes: number }
+  | { kind: 'goal'; subject?: Subject; day: Day; scope: GoalScope }
   | { kind: 'subject' | 'exercise' | 'reuse'; day: Day }
   | { kind: 'task'; day: Day; fromReview?: string }
   | { kind: 'delete_task' | 'delete_exercise'; day: Day; id: number; title: string }
@@ -45,10 +48,10 @@ type Editor =
 type Snapshot = { data: Data; interrupted: boolean; elapsed: number; today: Day; review_days: Day[] };
 type Action =
   | { type: 'subject'; name: string }
-  | { type: 'goal'; day: Day; subject: number; minutes: number }
+  | { type: 'goal'; day: Day; subject: number; minutes: number | null }
   | { type: 'daily_goal_override'; day: Day; minutes: number | null }
-  | { type: 'daily_goal_default'; minutes: number }
-  | { type: 'move_subject'; id: number; direction: 'up' | 'down' }
+  | { type: 'goal_schedule'; subject?: number; month?: Day; weekdays: number[] | null }
+  | { type: 'move_subject'; id: number; before: number | null }
   | { type: 'task'; day: Day; title: string }
   | { type: 'toggle_task' | 'delete_task'; id: number }
   | { type: 'exercise'; day: Day; subject: number; title: string }
@@ -74,6 +77,8 @@ declare global {
 }
 
 const get = (form: HTMLFormElement, key: string) => String(new FormData(form).get(key) ?? '');
+const goalAdjustment = (day: Day, minutes: number | null, subject?: number): Action =>
+  subject === undefined ? { type: 'daily_goal_override', day, minutes } : { type: 'goal', day, subject, minutes };
 const clock = (seconds: number) =>
   [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map((value) => String(value).padStart(2, '0'))
@@ -131,8 +136,6 @@ function App() {
   });
   const [debug, setDebug] = useState(() => readPreference('horas.debug') === 'true');
   const [editor, setEditor] = useState<Editor>();
-  const [ordering, setOrdering] = useState(false);
-  const subjectList = useRef<HTMLElement>(null);
   const [review, setReview] = useState<{ day: Day; initial: DayReview; opener: HTMLButtonElement }>();
   const [alreadyStudying, setAlreadyStudying] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -210,7 +213,11 @@ function App() {
 
   useLayoutEffect(() => {
     const element = dialog.current;
-    if (editor && element && !element.open) element.showModal();
+    if (editor && element && !element.open) {
+      element.showModal();
+      if (editor.kind === 'goal')
+        element.querySelector<HTMLInputElement>('[name="minutes"]:enabled, [name="goal-weekday"]:enabled')?.focus();
+    }
     if (editor?.kind === 'finish_note') element?.querySelector('textarea')?.focus();
   }, [editor]);
 
@@ -250,15 +257,6 @@ function App() {
   }
 
   const act = (action: Action) => run(async () => receive(await tauri!.core.invoke<Snapshot>('apply', { action })));
-
-  async function moveSubject(id: number, direction: 'up' | 'down') {
-    if (!(await act({ type: 'move_subject', id, direction }))) return;
-    requestAnimationFrame(() => {
-      const row = subjectList.current?.querySelector(`[data-subject="${id}"]`);
-      const sameButton = row?.querySelector<HTMLButtonElement>(`[data-direction="${direction}"]:enabled`);
-      (sameButton ?? row?.querySelector<HTMLButtonElement>('[data-direction]:enabled'))?.focus();
-    });
-  }
 
   function openReview(day: Day, opener: HTMLButtonElement) {
     void run(async () => {
@@ -302,14 +300,14 @@ function App() {
     goals,
     tasks,
     studyTime,
-    goalTime,
     dailyTarget,
     timeBySubject,
     timeByExercise,
   } = dayStudy(data, selected, live);
   const goalOutcome = dailyGoalStatus(dailyTarget, studyTime, selected, today);
-  const defaultMinutes = defaultDailyGoal(data, today);
-  const hasOverride = data.daily_goal_overrides?.some((goal) => goal.day === selected) ?? false;
+  const subjectGoalsMet = goals.filter(
+    ({ subject, minutes }) => dailyGoalStatus(minutes * 60, timeBySubject.get(subject) ?? 0, selected, today) === 'met',
+  ).length;
   const total = (s: Session) => sessionTime(s, data.active, live);
   const elapsed = current ? total(current) : 0;
   const periodProps = { data, selected, today, live };
@@ -377,15 +375,28 @@ function App() {
           next_subject: editor.kind === 'finish_note' ? editor.nextSubject : undefined,
         };
         break;
-      case 'goal':
-        action = { type: 'goal', day: editor.day, subject: editor.subject.id, minutes: Number(get(form, 'minutes')) };
+      case 'goal': {
+        const values = new FormData(form);
+        const scope = values.get('goal-scope');
+        const minutes = Number(values.get('minutes'));
+        const subject = editor.subject?.id;
+        const month = scope === 'month' ? `${values.get('goal-year')}-${values.get('goal-month')}-01` : undefined;
+        if (month && (!/^\d{4}-\d{2}-01$/.test(month) || month < startOfMonth(today) || month > MAX_DAY)) {
+          setError('Escolha o mês atual ou um mês futuro.');
+          return false;
+        }
+        const weekdays = values.getAll('goal-weekday').map(Number);
+        action =
+          scope === 'day'
+            ? goalAdjustment(editor.day, minutes, subject)
+            : {
+                type: 'goal_schedule',
+                subject,
+                month,
+                weekdays: weekdays.length ? weekdays : Array<number>(7).fill(minutes),
+              };
         break;
-      case 'daily_goal':
-        action = { type: 'daily_goal_override', day: editor.day, minutes: Number(get(form, 'minutes')) };
-        break;
-      case 'daily_goal_default':
-        action = { type: 'daily_goal_default', minutes: Number(get(form, 'minutes')) };
-        break;
+      }
       case 'subject':
         action = { type: 'subject', name: title };
         break;
@@ -512,38 +523,25 @@ function App() {
             <div>
               <dt>Meta do dia</dt>
               <dd>
-                <span className={dailyTarget ? 'figures' : 'muted'}>
-                  {dailyTarget ? duration(dailyTarget) : 'Sem meta'}
-                </span>
+                <button
+                  type="button"
+                  className={`text-action day-target${dailyTarget ? ' figures' : ''}`}
+                  aria-label={dailyTarget ? `Editar meta do dia (${duration(dailyTarget)})` : 'Definir meta do dia'}
+                  onClick={() => openEditor({ kind: 'goal', day: selected, scope: 'day' })}
+                >
+                  {dailyTarget ? duration(dailyTarget) : 'Definir meta'}
+                </button>
                 {goalOutcome && (
                   <span className="goal-outcome" data-outcome={goalOutcome}>
-                    {goalOutcome === 'met'
-                      ? 'Cumprida'
-                      : goalOutcome === 'missed'
-                        ? `Não cumprida · faltaram ${duration(dailyTarget - studyTime)}`
-                        : selected > today
-                          ? 'Planejada'
-                          : `Faltam ${duration(dailyTarget - studyTime)}`}
+                    {dailyGoalLabel(dailyTarget, studyTime, selected, today)}
                   </span>
                 )}
               </dd>
             </div>
-            {!!goalTime && (
-              <div>
-                <dt>Metas por matéria</dt>
-                <dd className="figures">{duration(goalTime)}</dd>
-              </div>
-            )}
           </dl>
           <button
             type="button"
-            onClick={() => openEditor({ kind: 'daily_goal', day: selected, minutes: dailyTarget / 60, hasOverride })}
-          >
-            {dailyTarget ? 'Editar meta do dia' : 'Definir meta do dia'}
-          </button>
-          <button
-            type="button"
-            className="review-trigger"
+            className="review-trigger text-action"
             data-reviewed={reviewDays.includes(selected) || undefined}
             onClick={(event) => openReview(selected, event.currentTarget)}
           >
@@ -745,7 +743,14 @@ function App() {
                   {dateHeader}
                   {goals.length > 0 && (
                     <details className="surface history-goals">
-                      <summary>Resultado por matéria</summary>
+                      <summary>
+                        Metas por matéria
+                        {selected <= today && (
+                          <small>
+                            {subjectGoalsMet} de {goals.length} cumpridas
+                          </small>
+                        )}
+                      </summary>
                       <ul>
                         {goals.map((goal) => {
                           const seconds = timeBySubject.get(goal.subject) ?? 0;
@@ -758,7 +763,7 @@ function App() {
                                 {duration(seconds)} / {duration(target)}
                               </span>
                               <span className="goal-outcome" data-outcome={outcome}>
-                                {outcome === 'met' ? 'Cumprida' : outcome === 'missed' ? 'Não cumprida' : 'Pendente'}
+                                {dailyGoalLabel(target, seconds, selected, today)}
                               </span>
                             </li>
                           );
@@ -785,96 +790,35 @@ function App() {
           {view === 'plan' && (
             <section aria-labelledby="day-title">
               <div className="study-desk">
-                <section className="surface desk-subjects" aria-labelledby="desk-subjects" ref={subjectList}>
-                  <div className="between surface-head">
-                    <h3 id="desk-subjects">Matérias</h3>
-                    <div className="inline">
-                      {data.subjects.length > 1 && (
-                        <button type="button" aria-pressed={ordering} onClick={() => setOrdering(!ordering)}>
-                          {ordering ? 'Concluir ordem' : 'Ordenar matérias'}
-                        </button>
-                      )}
-                      <button type="button" onClick={() => openEditor({ kind: 'subject', day: selected })}>
-                        Nova matéria
-                      </button>
-                    </div>
-                  </div>
-                  {!data.subjects.length && <p className="muted">Adicione uma matéria para começar a cronometrar.</p>}
-                  {data.subjects.map((subject, index) => {
-                    const goal = goals.find((g) => g.subject === subject.id);
-                    const time = timeBySubject.get(subject.id) ?? 0;
-                    const met = goal && time >= goal.minutes * 60;
-                    return (
-                      <div className="subject" key={subject.id} data-subject={subject.id}>
-                        <div className="between">
-                          <strong>{subject.name}</strong>
-                          {ordering ? (
-                            <div
-                              className="inline subject-order"
-                              role="group"
-                              aria-label={`Posição de ${subject.name}`}
-                            >
-                              <button
-                                type="button"
-                                data-direction="up"
-                                disabled={index === 0}
-                                aria-label={`Subir ${subject.name}`}
-                                onClick={() => void moveSubject(subject.id, 'up')}
-                              >
-                                ↑
-                              </button>
-                              <button
-                                type="button"
-                                data-direction="down"
-                                disabled={index === data.subjects.length - 1}
-                                aria-label={`Descer ${subject.name}`}
-                                onClick={() => void moveSubject(subject.id, 'down')}
-                              >
-                                ↓
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="figures">{duration(time)}</span>
-                          )}
-                        </div>
-                        {goal && (
-                          <progress
-                            aria-label={`Meta de ${subject.name}`}
-                            max={goal.minutes * 60}
-                            value={Math.min(time, goal.minutes * 60)}
-                          />
-                        )}
-                        <div className="between subject-controls">
-                          <p className={met ? 'goal-status is-met' : 'goal-status'}>
-                            {goal
-                              ? `Meta de ${duration(goal.minutes * 60)} · ${met ? 'atingida' : `faltam ${duration(goal.minutes * 60 - time)}`}`
-                              : 'Sem meta'}
-                          </p>
-                          <div className="inline">
-                            <button
-                              type="button"
-                              aria-label={`${goal ? 'Editar' : 'Definir'} meta de ${subject.name}`}
-                              onClick={() =>
-                                openEditor({ kind: 'goal', subject, minutes: goal?.minutes ?? 0, day: selected })
-                              }
-                            >
-                              {goal ? 'Editar meta' : 'Definir meta'}
-                            </button>
-                            <button
-                              type="button"
-                              className="subject-start"
-                              disabled={!!current}
-                              aria-label={`Iniciar sessão de ${subject.name}${selected === today ? '' : ' hoje'}`}
-                              onClick={(e) => void requestStart(subject.id, e.currentTarget)}
-                            >
-                              {selected === today ? 'Iniciar' : 'Iniciar hoje'}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </section>
+                <StudySubjects
+                  subjects={data.subjects}
+                  goals={goals}
+                  timeBySubject={timeBySubject}
+                  day={selected}
+                  today={today}
+                  sessionOpen={!!current}
+                  add={() => openEditor({ kind: 'subject', day: selected })}
+                  editGoal={(subject) => {
+                    const hasOverride = data.goals.some((goal) => goal.day === selected && goal.subject === subject.id);
+                    const { monthOverride } = scheduledGoalWeek(data, selected, subject.id);
+                    const scope =
+                      hasOverride || selected < today
+                        ? 'day'
+                        : monthOverride
+                          ? 'month'
+                          : selected === today
+                            ? 'week'
+                            : 'day';
+                    openEditor({
+                      kind: 'goal',
+                      subject,
+                      day: selected,
+                      scope,
+                    });
+                  }}
+                  start={(id, opener) => void requestStart(id, opener)}
+                  move={(id, before) => act({ type: 'move_subject', id, before })}
+                />
                 <div className="desk-lists">
                   <section className="surface" aria-labelledby="desk-exercises">
                     <div className="between surface-head">
@@ -884,11 +828,19 @@ function App() {
                       {data.subjects.length > 0 && (
                         <div className="inline">
                           {reusable.length > 0 && (
-                            <button type="button" onClick={() => openEditor({ kind: 'reuse', day: selected })}>
+                            <button
+                              type="button"
+                              className="text-action"
+                              onClick={() => openEditor({ kind: 'reuse', day: selected })}
+                            >
                               Reaproveitar
                             </button>
                           )}
-                          <button type="button" onClick={() => openEditor({ kind: 'exercise', day: selected })}>
+                          <button
+                            type="button"
+                            className="text-action"
+                            onClick={() => openEditor({ kind: 'exercise', day: selected })}
+                          >
                             Novo exercício
                           </button>
                         </div>
@@ -975,7 +927,11 @@ function App() {
                       <h3 id="desk-tasks" ref={taskHeading} tabIndex={-1}>
                         Afazeres
                       </h3>
-                      <button type="button" onClick={() => openEditor({ kind: 'task', day: selected })}>
+                      <button
+                        type="button"
+                        className="text-action"
+                        onClick={() => openEditor({ kind: 'task', day: selected })}
+                      >
                         Novo afazer
                       </button>
                     </div>
@@ -1018,8 +974,8 @@ function App() {
             <Settings
               theme={theme}
               setTheme={setTheme}
-              dailyGoalMinutes={defaultMinutes}
-              editDailyGoal={() => openEditor({ kind: 'daily_goal_default', minutes: defaultMinutes })}
+              dailyGoalWeek={scheduledGoalWeek(data, today).weekdays}
+              editDailyGoal={() => openEditor({ kind: 'goal', day: today, scope: 'week' })}
               debug={debug}
               setDebug={setDebug}
               running={running}
@@ -1077,11 +1033,11 @@ function App() {
           <Form key={editor.kind} className="editor-form" submit={saveEditor}>
             <h2 id="editor-title">
               {editor.kind === 'goal'
-                ? `Meta de ${editor.subject.name}`
+                ? editor.subject
+                  ? `Meta de ${editor.subject.name}`
+                  : 'Meta geral do dia'
                 : {
                     subject: 'Nova matéria',
-                    daily_goal: 'Meta do dia',
-                    daily_goal_default: 'Meta diária padrão',
                     exercise: 'Novo exercício',
                     reuse: 'Reaproveitar exercício',
                     task: 'Novo afazer',
@@ -1213,40 +1169,21 @@ function App() {
                   Minutos
                   <input type="number" name="minutes" min="1" max="1440" step="1" required />
                 </label>
-              ) : editor.kind === 'daily_goal' || editor.kind === 'daily_goal_default' ? (
-                <>
-                  {editor.kind === 'daily_goal' && <p className="muted">{fullDayLabel(editor.day)}</p>}
-                  <label>
-                    Minutos
-                    <input type="number" name="minutes" min="0" max="1440" defaultValue={editor.minutes} required />
-                  </label>
-                  <p className="muted">
-                    {editor.kind === 'daily_goal_default'
-                      ? 'Vale a partir de hoje. Use 0 para desativar.'
-                      : 'Use 0 para deixar esta data sem meta diária.'}
-                  </p>
-                  {editor.kind === 'daily_goal' && editor.hasOverride && (
-                    <div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (await act({ type: 'daily_goal_override', day: editor.day, minutes: null }))
-                            dialog.current?.close();
-                        }}
-                      >
-                        Voltar ao padrão
-                      </button>
-                    </div>
-                  )}
-                </>
               ) : editor.kind === 'goal' ? (
-                <>
-                  <label>
-                    Minutos
-                    <input type="number" name="minutes" min="0" max="1440" defaultValue={editor.minutes} required />
-                  </label>
-                  <p className="muted">Use 0 para retirar a meta.</p>
-                </>
+                <GoalFields
+                  data={data}
+                  day={editor.day}
+                  today={today}
+                  subject={editor.subject?.id}
+                  initialScope={editor.scope}
+                  reset={async (month) => {
+                    const subject = editor.subject?.id;
+                    const action: Action = month
+                      ? { type: 'goal_schedule', subject, month, weekdays: null }
+                      : goalAdjustment(editor.day, null, subject);
+                    if (await act(action)) dialog.current?.close();
+                  }}
+                />
               ) : editor.kind === 'task' && editor.fromReview !== undefined ? (
                 <>
                   <label>

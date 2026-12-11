@@ -10,6 +10,7 @@ import {
   parseDayLabel,
   periodBuckets,
   periodRange,
+  scheduledGoalWeek,
   sessionBreakdown,
   sessionTime,
   shiftMonth,
@@ -116,8 +117,6 @@ test('the day plan shows only its date and counts active time once', () => {
   );
   assert.equal(result.studyTime, 1950);
   assert.equal(result.dailyTarget, 0);
-  assert.equal(result.goalTime, 3900);
-  assert.equal(result.remaining, 1950);
 });
 
 test('daily goals inherit the latest default and allow a zero-minute override', () => {
@@ -155,6 +154,86 @@ test('daily goal status stays pending until a day ends and future days are alway
   assert.equal(dailyGoalStatus(3600, 3599, today, today), 'pending');
   assert.equal(dailyGoalStatus(3600, 7200, '2025-02-11', today), 'pending');
   assert.equal(dailyGoalStatus(0, 0, today, today), null);
+});
+
+test('subject goals use the default in effect on each date unless that subject has a day override', () => {
+  const monday = '2025-02-10';
+  const tuesday = '2025-02-11';
+  const wednesday = '2025-02-12';
+  const thursday = '2025-02-13';
+  const data = {
+    ...empty,
+    subjects: [
+      { id: 1, name: 'Música' },
+      { id: 2, name: 'Programação' },
+      { id: 3, name: 'Canto' },
+    ],
+    daily_goal_defaults: [
+      { day: monday, minutes: 60 },
+      { day: monday, subject: 1, minutes: 30 },
+      { day: monday, subject: 2, minutes: 45 },
+      { day: thursday, subject: 1, minutes: 25 },
+    ],
+    goals: [
+      { day: tuesday, subject: 1, minutes: 0 },
+      { day: wednesday, subject: 2, minutes: 50 },
+    ],
+  };
+  assert.equal(defaultDailyGoal(data, tuesday, 1), 30);
+  assert.equal(defaultDailyGoal(data, tuesday, 3), 0);
+  assert.deepEqual(dayStudy(data, '2025-02-09', 0).goals, []);
+  assert.deepEqual(dayStudy(data, tuesday, 0).goals, [{ day: tuesday, subject: 2, minutes: 45 }]);
+  assert.equal(dayStudy(data, tuesday, 0).dailyTarget, 3600);
+  assert.deepEqual(
+    dayStudy(data, wednesday, 0).goals.map(({ minutes }) => minutes),
+    [30, 50],
+  );
+  assert.deepEqual(
+    dayStudy(data, thursday, 0).goals.map(({ minutes }) => minutes),
+    [25, 45],
+  );
+
+  const range = periodRange(monday, 'week');
+  const report = studyReport(data, range, 0);
+  assert.equal(report.subjects.find(({ id }) => id === 1).planned, 160 * 60);
+  assert.equal(report.subjects.find(({ id }) => id === 2).planned, 320 * 60);
+  assert.deepEqual([...calendarActivity(data, range, 0).plannedDays], [wednesday]);
+});
+
+test('a temporary month overrides the weekly schedule until its end or removal', () => {
+  const regularWeek = [30, 45, 30, 45, 30, 0, 0];
+  const january = '2027-01-01';
+  const temporaryWeek = [20, 20, 20, 20, 20, 0, 10];
+  const data = {
+    ...empty,
+    subjects: [{ id: 1, name: 'Música' }],
+    daily_goal_defaults: [
+      { day: '2026-12-11', subject: 1, weekdays: regularWeek },
+      { day: january, subject: 1, month: january, weekdays: temporaryWeek },
+    ],
+    goals: [{ day: '2027-01-05', subject: 1, minutes: 0 }],
+  };
+  assert.deepEqual(dayStudy(data, '2026-12-13', 0).goals, []);
+  assert.equal(dayStudy(data, '2027-01-03', 0).goals[0].minutes, 10);
+  assert.deepEqual(dayStudy(data, '2027-01-05', 0).goals, []);
+  assert.equal(dayStudy(data, '2027-02-02', 0).goals[0].minutes, 45);
+  assert.deepEqual(scheduledGoalWeek(data, '2027-01-03', 1, true), {
+    weekdays: temporaryWeek,
+    monthOverride: true,
+  });
+
+  const reset = {
+    ...data,
+    daily_goal_defaults: [...data.daily_goal_defaults, { day: '2027-01-04', subject: 1, month: january }],
+  };
+  assert.equal(dayStudy(reset, '2027-01-03', 0).goals[0].minutes, 10);
+  assert.equal(dayStudy(reset, '2027-01-04', 0).goals[0].minutes, 30);
+  assert.deepEqual(scheduledGoalWeek(reset, '2027-01-04', 1, true), {
+    weekdays: regularWeek,
+    monthOverride: false,
+  });
+  const report = studyReport(reset, periodRange('2027-01-04', 'week'), 0);
+  assert.equal(report.planned, 135 * 60);
 });
 
 test('the calendar uses Monday rows and keeps leap days and year boundaries', () => {

@@ -398,6 +398,21 @@ progress::-moz-progress-bar {
   font-weight: 600;
 }
 
+.text-action {
+  min-height: 28px;
+  padding: 0.14rem 0.25rem;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--green);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+.day-target {
+  padding-inline: 0 0.25rem;
+  line-height: 1.2;
+}
+
 .muted,
 small {
   color: var(--muted);
@@ -406,21 +421,101 @@ small {
   font-size: 0.87rem;
 }
 
+.subject-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.subject-list[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
+}
 .subject {
-  padding: 0.48rem 0;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.1rem auto;
+  align-items: center;
+  gap: 0.25rem 0.65rem;
+  padding: 0.62rem 0;
   border-top: 1px solid var(--rule);
   overflow-wrap: anywhere;
 }
-.subject progress {
-  margin-top: 0.45rem;
+.subject:has(.subject-grip) {
+  grid-template-columns: auto minmax(0, 1fr) 4.1rem auto;
 }
-.goal-status {
+.subject[data-dragging] {
+  opacity: 0.5;
+}
+.subject[data-insertion]::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--green);
+  pointer-events: none;
+}
+.subject[data-insertion='before']::after {
+  top: -1px;
+}
+.subject[data-insertion='after']::after {
+  bottom: -1px;
+}
+.subject-grip summary {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 36px;
+  padding: 0;
   color: var(--muted);
-  margin-top: 0.3rem;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.subject-grip summary::before {
+  content: none;
+}
+.subject-grip summary:active {
+  cursor: grabbing;
+}
+.subject-grip .item-options {
+  inset-inline: 0 auto;
+}
+.grip-dots {
+  width: 10px;
+  height: 15px;
+  background: radial-gradient(circle, currentColor 1.1px, transparent 1.4px) 0 0 / 5px 5px;
+}
+.subject-drag-preview {
+  position: fixed;
+  z-index: 3;
+  max-inline-size: 170px;
+  padding: 0.38rem 0.72rem;
+  border: 1px solid var(--green);
+  border-radius: 4px;
+  background: var(--input);
+  box-shadow: 0 2px 6px #18201626;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.subject-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.45rem;
+}
+.subject-meta .text-action {
+  padding-inline: 0 0.25rem;
   font-size: 0.88rem;
 }
-.goal-status.is-met {
-  color: var(--green);
+.subject-info progress {
+  height: 3px;
+  margin-top: 0.25rem;
+}
+.subject-time {
+  text-align: end;
 }
 .goal-outcome {
   display: block;
@@ -450,10 +545,6 @@ small {
   padding-block: 0.35rem;
   border-top: 1px solid var(--rule);
 }
-.subject-order button {
-  min-inline-size: 36px;
-}
-
 label:has(> select),
 label:has(> input[type='number']) {
   display: grid;
@@ -688,19 +779,12 @@ summary:hover {
   align-items: baseline;
 }
 .surface-head button,
-.subject-controls button {
+.subject-start {
   min-height: 34px;
   font-size: 0.9rem;
 }
-.subject-controls {
-  margin-top: 0.2rem;
-}
-.subject-controls .goal-status {
-  flex: 1 1 9rem;
-  margin-top: 0;
-}
-.subject-controls .inline {
-  margin-inline-start: auto;
+.subject-start {
+  white-space: nowrap;
 }
 .subject-start:enabled {
   background-color: var(--calendar-selected);
@@ -778,6 +862,50 @@ summary:hover {
 .editor-form label {
   display: grid;
   gap: 0.2rem;
+}
+.editor-form .goal-fields[hidden] {
+  display: none;
+}
+.goal-fields .text-action {
+  justify-self: start;
+}
+.editor-form .goal-vary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 28px;
+  width: fit-content;
+}
+.goal-month {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.65rem;
+}
+.editor-form .goal-weekdays {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.goal-weekdays legend {
+  padding: 0 0 0.2rem;
+}
+.goal-weekdays label {
+  font-size: 0.87rem;
+  color: var(--muted);
+}
+.goal-weekdays input {
+  appearance: textfield;
+  width: 100%;
+  padding-inline: 0.35rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.goal-weekdays input::-webkit-inner-spin-button {
+  appearance: none;
+}
+@media (max-width: 430px) {
+  .editor-form .goal-weekdays {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .editor-form textarea {
   width: 100%;
