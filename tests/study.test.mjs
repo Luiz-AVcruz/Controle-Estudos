@@ -3,6 +3,9 @@ import test from 'node:test';
 import {
   calendarActivity,
   calendarWeeks,
+  dailyGoal,
+  dailyGoalStatus,
+  defaultDailyGoal,
   dayStudy,
   parseDayLabel,
   periodBuckets,
@@ -112,8 +115,46 @@ test('the day plan shows only its date and counts active time once', () => {
     ],
   );
   assert.equal(result.studyTime, 1950);
+  assert.equal(result.dailyTarget, 0);
   assert.equal(result.goalTime, 3900);
   assert.equal(result.remaining, 1950);
+});
+
+test('daily goals inherit the latest default and allow a zero-minute override', () => {
+  const data = {
+    ...empty,
+    daily_goal_defaults: [
+      { day: '2025-01-01', minutes: 30 },
+      { day: '2025-01-10', minutes: 45 },
+      { day: '2025-02-01', minutes: 60 },
+    ],
+    daily_goal_overrides: [
+      { day: '2025-01-12', minutes: 0 },
+      { day: '2025-01-13', minutes: 75 },
+    ],
+  };
+
+  assert.equal(defaultDailyGoal(data, '2024-12-31'), 0);
+  assert.equal(defaultDailyGoal(data, '2025-01-09'), 30);
+  assert.equal(defaultDailyGoal(data, '2025-01-12'), 45);
+  assert.equal(dailyGoal(data, '2025-01-12'), 0);
+  assert.equal(dailyGoal(data, '2025-01-13'), 75);
+  assert.equal(dailyGoal(data, '2025-01-14'), 45);
+  assert.equal(dayStudy(data, '2025-01-14', 0).dailyTarget, 45 * 60);
+
+  // Old saved data without the new optional fields keeps working.
+  assert.equal(defaultDailyGoal(empty, '2025-01-14'), 0);
+  assert.equal(dayStudy(empty, '2025-01-14', 0).dailyTarget, 0);
+});
+
+test('daily goal status stays pending until a day ends and future days are always pending', () => {
+  const today = '2025-02-10';
+  assert.equal(dailyGoalStatus(3600, 3600, '2025-02-09', today), 'met');
+  assert.equal(dailyGoalStatus(3600, 3599, '2025-02-09', today), 'missed');
+  assert.equal(dailyGoalStatus(3600, 3600, today, today), 'met');
+  assert.equal(dailyGoalStatus(3600, 3599, today, today), 'pending');
+  assert.equal(dailyGoalStatus(3600, 7200, '2025-02-11', today), 'pending');
+  assert.equal(dailyGoalStatus(0, 0, today, today), null);
 });
 
 test('the calendar uses Monday rows and keeps leap days and year boundaries', () => {

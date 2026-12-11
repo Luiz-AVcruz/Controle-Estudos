@@ -5,6 +5,7 @@ pub type Result<T> = std::result::Result<T, String>;
 type Id = u64;
 const MAX_SECONDS: u64 = 31 * 86400;
 const MAX_INITIAL_SECONDS: u64 = 86400;
+const MAX_GOAL_MINUTES: u32 = 1440;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -12,6 +13,8 @@ pub struct Data {
     next_id: Id,
     subjects: Vec<Subject>,
     goals: Vec<Goal>,
+    daily_goal_defaults: Vec<DailyGoalDefault>,
+    daily_goal_overrides: Vec<DailyGoalOverride>,
     exercises: Vec<Exercise>,
     planned: Vec<Planned>,
     tasks: Vec<Task>,
@@ -28,6 +31,16 @@ struct Subject {
 struct Goal {
     day: NaiveDate,
     subject: Id,
+    minutes: u32,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DailyGoalDefault {
+    day: NaiveDate,
+    minutes: u32,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct DailyGoalOverride {
+    day: NaiveDate,
     minutes: u32,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -77,6 +90,17 @@ pub struct Active {
 pub enum Action {
     Subject {
         name: String,
+    },
+    DailyGoalDefault {
+        minutes: u32,
+    },
+    DailyGoalOverride {
+        day: NaiveDate,
+        minutes: Option<u32>,
+    },
+    MoveSubject {
+        id: Id,
+        direction: String,
     },
     Goal {
         day: NaiveDate,
@@ -182,6 +206,15 @@ fn validate_session_note(value: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_day(day: NaiveDate) -> Result<()> {
+    let min = NaiveDate::from_ymd_opt(1900, 1, 1).unwrap();
+    let max = NaiveDate::from_ymd_opt(9998, 12, 31).unwrap();
+    if !(min..=max).contains(&day) {
+        return Err("A data deve estar entre 1900 e 9998.".into());
+    }
+    Ok(())
+}
+
 impl Data {
     fn id(&mut self) -> Result<Id> {
         let next_id = self
@@ -201,6 +234,20 @@ impl Data {
             .any(|s| s.id == id)
             .then_some(())
             .ok_or("Matéria não encontrada.".into())
+    }
+
+    fn daily_goal_minutes(&self, day: NaiveDate) -> Option<u32> {
+        self.daily_goal_overrides
+            .iter()
+            .find(|goal| goal.day == day)
+            .map(|goal| goal.minutes)
+            .or_else(|| {
+                self.daily_goal_defaults
+                    .iter()
+                    .filter(|goal| goal.day <= day)
+                    .max_by_key(|goal| goal.day)
+                    .map(|goal| goal.minutes)
+            })
     }
 
     fn add_session(&mut self, day: NaiveDate, subject: Id, other: u64) -> Result<Id> {
@@ -228,40 +275,69 @@ impl Data {
     }
 
     pub fn pending_goals(&self, day: NaiveDate, live: u64) -> Vec<(String, u64)> {
-        self.goals
-            .iter()
-            .filter(|goal| goal.day == day)
-            .filter_map(|goal| {
-                let subject = self
-                    .subjects
+        let mut pending = Vec::new();
+        if let Some(minutes) = self.daily_goal_minutes(day).filter(|minutes| *minutes > 0) {
+            let studied = self
+                .sessions
+                .iter()
+                .filter(|session| session.day == day)
+                .map(|session| {
+                    session.other.saturating_add(
+                        session
+                            .attempts
+                            .iter()
+                            .map(|attempt| attempt.seconds)
+                            .fold(0, u64::saturating_add),
+                    )
+                })
+                .fold(0, u64::saturating_add);
+            let live_session = self.active.as_ref().and_then(|active| {
+                self.sessions
                     .iter()
-                    .find(|subject| subject.id == goal.subject)?;
-                let studied: u64 = self
-                    .sessions
-                    .iter()
-                    .filter(|session| session.day == day && session.subject == goal.subject)
-                    .map(|session| {
-                        session.other
-                            + session
-                                .attempts
-                                .iter()
-                                .map(|attempt| attempt.seconds)
-                                .sum::<u64>()
-                            + if self
-                                .active
-                                .as_ref()
-                                .is_some_and(|active| active.session == session.id)
-                            {
-                                live
-                            } else {
-                                0
-                            }
-                    })
-                    .sum();
-                let remaining = (u64::from(goal.minutes) * 60).saturating_sub(studied);
-                (remaining > 0).then(|| (subject.name.clone(), remaining))
-            })
-            .collect()
+                    .find(|session| session.id == active.session && session.day == day)
+            });
+            let studied = studied.saturating_add(if live_session.is_some() { live } else { 0 });
+            let remaining = (u64::from(minutes) * 60).saturating_sub(studied);
+            if remaining > 0 {
+                pending.push(("Meta do dia".into(), remaining));
+            }
+        }
+        pending.extend(
+            self.goals
+                .iter()
+                .filter(|goal| goal.day == day)
+                .filter_map(|goal| {
+                    let subject = self
+                        .subjects
+                        .iter()
+                        .find(|subject| subject.id == goal.subject)?;
+                    let studied: u64 = self
+                        .sessions
+                        .iter()
+                        .filter(|session| session.day == day && session.subject == goal.subject)
+                        .map(|session| {
+                            session.other
+                                + session
+                                    .attempts
+                                    .iter()
+                                    .map(|attempt| attempt.seconds)
+                                    .sum::<u64>()
+                                + if self
+                                    .active
+                                    .as_ref()
+                                    .is_some_and(|active| active.session == session.id)
+                                {
+                                    live
+                                } else {
+                                    0
+                                }
+                        })
+                        .sum();
+                    let remaining = (u64::from(goal.minutes) * 60).saturating_sub(studied);
+                    (remaining > 0).then(|| (subject.name.clone(), remaining))
+                }),
+        );
+        pending
     }
 
     pub fn apply(
@@ -282,6 +358,44 @@ impl Data {
                 }
                 let id = self.id()?;
                 self.subjects.push(Subject { id, name });
+            }
+            Action::DailyGoalDefault { minutes } => {
+                if minutes > MAX_GOAL_MINUTES {
+                    return Err("Use uma meta de até 1.440 minutos.".into());
+                }
+                let day = now.date_naive();
+                self.daily_goal_defaults.retain(|goal| goal.day != day);
+                self.daily_goal_defaults
+                    .push(DailyGoalDefault { day, minutes });
+                self.daily_goal_defaults.sort_by_key(|goal| goal.day);
+            }
+            Action::DailyGoalOverride { day, minutes } => {
+                validate_day(day)?;
+                if minutes.is_some_and(|minutes| minutes > MAX_GOAL_MINUTES) {
+                    return Err("Use uma meta de até 1.440 minutos.".into());
+                }
+                self.daily_goal_overrides.retain(|goal| goal.day != day);
+                if let Some(minutes) = minutes {
+                    self.daily_goal_overrides
+                        .push(DailyGoalOverride { day, minutes });
+                    self.daily_goal_overrides.sort_by_key(|goal| goal.day);
+                }
+            }
+            Action::MoveSubject { id, direction } => {
+                let index = self
+                    .subjects
+                    .iter()
+                    .position(|subject| subject.id == id)
+                    .ok_or("Matéria não encontrada.")?;
+                let destination = match direction.as_str() {
+                    "up" => index
+                        .checked_sub(1)
+                        .ok_or("A matéria já está no início da lista.")?,
+                    "down" if index + 1 < self.subjects.len() => index + 1,
+                    "down" => return Err("A matéria já está no fim da lista.".into()),
+                    _ => return Err("Direção de movimentação inválida.".into()),
+                };
+                self.subjects.swap(index, destination);
             }
             Action::Goal {
                 day,
@@ -639,6 +753,20 @@ impl Data {
     pub fn validate(&self) -> Result<()> {
         use std::collections::HashSet;
         let mut ids = HashSet::new();
+        let unique_daily_goal_defaults = self
+            .daily_goal_defaults
+            .iter()
+            .map(|goal| goal.day)
+            .collect::<HashSet<_>>()
+            .len()
+            == self.daily_goal_defaults.len();
+        let unique_daily_goal_overrides = self
+            .daily_goal_overrides
+            .iter()
+            .map(|goal| goal.day)
+            .collect::<HashSet<_>>()
+            .len()
+            == self.daily_goal_overrides.len();
         let valid_ids = self
             .subjects
             .iter()
@@ -655,6 +783,16 @@ impl Data {
                 .goals
                 .iter()
                 .all(|g| g.minutes > 0 && g.minutes <= 1440 && self.subject(g.subject).is_ok())
+            && unique_daily_goal_defaults
+            && self
+                .daily_goal_defaults
+                .iter()
+                .all(|goal| validate_day(goal.day).is_ok() && goal.minutes <= MAX_GOAL_MINUTES)
+            && unique_daily_goal_overrides
+            && self
+                .daily_goal_overrides
+                .iter()
+                .all(|goal| validate_day(goal.day).is_ok() && goal.minutes <= MAX_GOAL_MINUTES)
             && self
                 .exercises
                 .iter()
@@ -690,6 +828,216 @@ impl Data {
 mod tests {
     use super::*;
     use chrono::{Duration, TimeZone};
+
+    #[test]
+    fn daily_goal_defaults_keep_history_and_zero_disables_future_days() {
+        let first = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let third = first + Duration::days(2);
+        let fifth = first + Duration::days(4);
+        let mut data = Data::default();
+        data.apply(Action::DailyGoalDefault { minutes: 60 }, first, None)
+            .unwrap();
+        data.apply(Action::DailyGoalDefault { minutes: 90 }, third, None)
+            .unwrap();
+        data.apply(Action::DailyGoalDefault { minutes: 0 }, fifth, None)
+            .unwrap();
+
+        assert_eq!(data.daily_goal_minutes(first.date_naive()), Some(60));
+        assert_eq!(
+            data.daily_goal_minutes((first + Duration::days(1)).date_naive()),
+            Some(60)
+        );
+        assert_eq!(data.daily_goal_minutes(third.date_naive()), Some(90));
+        assert_eq!(data.daily_goal_minutes(fifth.date_naive()), Some(0));
+        assert_eq!(
+            data.daily_goal_defaults
+                .iter()
+                .map(|goal| (goal.day, goal.minutes))
+                .collect::<Vec<_>>(),
+            vec![
+                (first.date_naive(), 60),
+                (third.date_naive(), 90),
+                (fifth.date_naive(), 0)
+            ]
+        );
+        assert_eq!(
+            serde_json::from_str::<Data>("{}")
+                .unwrap()
+                .daily_goal_defaults
+                .len(),
+            0
+        );
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn daily_goal_overrides_skip_a_day_and_can_return_to_default() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive().succ_opt().unwrap();
+        let mut data = Data::default();
+        data.apply(Action::DailyGoalDefault { minutes: 60 }, now, None)
+            .unwrap();
+        data.apply(
+            Action::DailyGoalOverride {
+                day,
+                minutes: Some(0),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(data.daily_goal_minutes(day), Some(0));
+
+        data.apply(Action::DailyGoalOverride { day, minutes: None }, now, None)
+            .unwrap();
+        assert_eq!(data.daily_goal_minutes(day), Some(60));
+        assert!(data
+            .apply(
+                Action::DailyGoalOverride {
+                    day,
+                    minutes: Some(MAX_GOAL_MINUTES + 1),
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert!(data
+            .apply(
+                Action::DailyGoalOverride {
+                    day: NaiveDate::from_ymd_opt(1899, 12, 31).unwrap(),
+                    minutes: Some(30),
+                },
+                now,
+                None,
+            )
+            .is_err());
+        data.validate().unwrap();
+
+        let mut duplicate = Data::default();
+        duplicate.daily_goal_defaults = vec![
+            DailyGoalDefault { day, minutes: 30 },
+            DailyGoalDefault { day, minutes: 60 },
+        ];
+        assert!(duplicate.validate().is_err());
+    }
+
+    #[test]
+    fn moving_subject_preserves_linked_ids_and_data() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let mut data = Data::default();
+        for name in ["Música", "Programação", "História"] {
+            data.apply(Action::Subject { name: name.into() }, now, None)
+                .unwrap();
+        }
+        data.apply(
+            Action::Goal {
+                day,
+                subject: 2,
+                minutes: 25,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Manual {
+                day,
+                subject: 2,
+                seconds: 60,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+
+        data.apply(
+            Action::MoveSubject {
+                id: 2,
+                direction: "up".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            data.subjects
+                .iter()
+                .map(|subject| subject.id)
+                .collect::<Vec<_>>(),
+            vec![2, 1, 3]
+        );
+        assert_eq!(data.goals[0].subject, 2);
+        assert_eq!(data.sessions[0].subject, 2);
+        assert!(data
+            .apply(
+                Action::MoveSubject {
+                    id: 2,
+                    direction: "up".into(),
+                },
+                now,
+                None,
+            )
+            .is_err());
+        assert!(data
+            .apply(
+                Action::MoveSubject {
+                    id: 2,
+                    direction: "sideways".into(),
+                },
+                now,
+                None,
+            )
+            .is_err());
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn pending_goals_include_daily_total_and_live_time_once() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let mut data = Data::default();
+        for name in ["Música", "Programação"] {
+            data.apply(Action::Subject { name: name.into() }, now, None)
+                .unwrap();
+        }
+        data.apply(Action::DailyGoalDefault { minutes: 10 }, now, None)
+            .unwrap();
+        data.apply(
+            Action::Goal {
+                day,
+                subject: 1,
+                minutes: 5,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Manual {
+                day,
+                subject: 2,
+                seconds: 60,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(
+            Action::Start {
+                subject: 1,
+                initial_seconds: 120,
+            },
+            now,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(
+            data.pending_goals(day, 120),
+            vec![("Meta do dia".into(), 300), ("Música".into(), 60)]
+        );
+    }
 
     #[test]
     fn sessions_count_study_once_and_keep_attempts_across_days() {

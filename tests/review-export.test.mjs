@@ -12,6 +12,7 @@ test('exports a daily review with persisted subject time, goals, sessions, exerc
       { id: 1, name: 'Matemática' },
       { id: 2, name: 'Programação' },
     ],
+    daily_goal_defaults: [{ day: '2025-05-01', minutes: 5 }],
     goals: [{ day, subject: 1, minutes: 30 }],
     exercises: [
       { id: 10, subject: 1, title: 'Equações', done: '2025-05-06' },
@@ -41,14 +42,21 @@ test('exports a daily review with persisted subject time, goals, sessions, exerc
     active: { session: 1, attempt: 0, started: 1 },
   };
 
-  const markdown = reviewMarkdown(data, day, {
-    note: 'Hoje entendi melhor as equações.\n\nAinda falta rever as raízes.',
-    next_step: 'Refazer as questões difíceis.',
-    audio: 'm4a',
-  });
+  const markdown = reviewMarkdown(
+    data,
+    day,
+    {
+      note: 'Hoje entendi melhor as equações.\n\nAinda falta rever as raízes.',
+      next_step: 'Refazer as questões difíceis.',
+      audio: 'm4a',
+    },
+    '2025-05-08',
+  );
 
   assert.match(markdown, /^# Revisão de estudo — 2025-05-07/m);
   assert.match(markdown, new RegExp(`\\*\\*Tempo estudado:\\*\\* 3\\u00a0min 30\\u00a0s`));
+  assert.match(markdown, /\*\*Meta diária:\*\* Não cumprida/);
+  assert.match(markdown, /faltaram 1\u00a0min 30\u00a0s/);
   assert.match(
     markdown,
     new RegExp(`Matemática.*3\\u00a0min 30\\u00a0s.*Meta de 30\\u00a0min.*faltam 26\\u00a0min 30\\u00a0s`),
@@ -84,4 +92,24 @@ test('rejects invalid dates before using them in a heading or audio link', () =>
   assert.throws(() => reviewMarkdown(empty, '2025-02-30', { note: '', next_step: '', audio: 'mp3' }), {
     name: 'RangeError',
   });
+});
+
+test('exports daily target progress as completed and keeps a current day pending', () => {
+  const day = '2025-05-07';
+  const data = {
+    ...empty,
+    daily_goal_defaults: [{ day: '2025-05-01', minutes: 2 }],
+    sessions: [{ id: 1, day, subject: 1, attempts: [], other: 150, note: '' }],
+  };
+  const review = { note: '', next_step: '', audio: null };
+
+  const completed = reviewMarkdown(data, day, review, '2025-05-08');
+  assert.match(completed, /\*\*Meta diária:\*\* Cumprida — 2\u00a0min 30\u00a0s de 2\u00a0min/);
+
+  const pendingData = {
+    ...data,
+    sessions: [{ id: 1, day, subject: 1, attempts: [], other: 30, note: '' }],
+  };
+  const pending = reviewMarkdown(pendingData, day, review, day);
+  assert.match(pending, /\*\*Meta diária:\*\* Em andamento — 30\u00a0s de 2\u00a0min/);
 });

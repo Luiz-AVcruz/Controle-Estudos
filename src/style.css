@@ -422,6 +422,37 @@ small {
 .goal-status.is-met {
   color: var(--green);
 }
+.goal-outcome {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.goal-outcome[data-outcome='met'] {
+  color: var(--green);
+}
+.goal-outcome[data-outcome='missed'] {
+  color: var(--error-ink);
+}
+.history-goals {
+  margin-block: 0 1rem;
+}
+.history-goals ul {
+  margin: 0.55rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.history-goals li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.8rem;
+  padding-block: 0.35rem;
+  border-top: 1px solid var(--rule);
+}
+.subject-order button {
+  min-inline-size: 36px;
+}
 
 label:has(> select),
 label:has(> input[type='number']) {

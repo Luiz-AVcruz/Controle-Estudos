@@ -6,6 +6,8 @@ export type Session = { id: number; day: Day; subject: number; attempts: Attempt
 export type Data = {
   subjects: Subject[];
   goals: { day: Day; subject: number; minutes: number }[];
+  daily_goal_defaults?: { day: Day; minutes: number }[];
+  daily_goal_overrides?: { day: Day; minutes: number }[];
   exercises: Exercise[];
   planned: { day: Day; exercise: number }[];
   tasks: { id: number; day: Day; title: string; done: boolean }[];
@@ -133,6 +135,31 @@ export function periodBuckets(range: Range, period: Period): Range[] {
 
 const contains = (range: Range, day: Day) => range.start <= day && day < range.end;
 
+export function defaultDailyGoal(data: Data, day: Day): number {
+  let latest: { day: Day; minutes: number } | undefined;
+  for (const goal of data.daily_goal_defaults ?? []) {
+    if (goal.day <= day && (!latest || goal.day >= latest.day)) latest = goal;
+  }
+  return latest?.minutes ?? 0;
+}
+
+export function dailyGoal(data: Data, day: Day): number {
+  const override = data.daily_goal_overrides?.find((goal) => goal.day === day);
+  return override?.minutes ?? defaultDailyGoal(data, day);
+}
+
+export function dailyGoalStatus(
+  targetSeconds: number,
+  studyTime: number,
+  day: Day,
+  today: Day,
+): 'met' | 'missed' | 'pending' | null {
+  if (targetSeconds <= 0) return null;
+  if (day > today) return 'pending';
+  if (studyTime >= targetSeconds) return 'met';
+  return day < today ? 'missed' : 'pending';
+}
+
 export function dayStudy(data: Data, day: Day, live: number) {
   const sessions = data.sessions.filter((session) => session.day === day);
   const goals = data.goals.filter((goal) => goal.day === day);
@@ -156,6 +183,7 @@ export function dayStudy(data: Data, day: Day, live: number) {
     timeBySubject,
     timeByExercise,
     studyTime: sum([...timeBySubject.values()]),
+    dailyTarget: dailyGoal(data, day) * 60,
     goalTime: sum(goals.map((goal) => goal.minutes * 60)),
     remaining: sum(goals.map((goal) => Math.max(0, goal.minutes * 60 - (timeBySubject.get(goal.subject) ?? 0)))),
   };

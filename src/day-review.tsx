@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { dayStudy, duration, fullDayLabel, sessionTime } from './study';
+import { dailyGoalStatus, dayStudy, duration, fullDayLabel, localToday, sessionTime } from './study';
 import type { Data, Day } from './study';
 import { reviewMarkdown } from './review-export';
 import type { DayReview } from './review-export';
@@ -16,7 +16,13 @@ const audioTypes = {
 } satisfies Record<NonNullable<DayReview['audio']>, string>;
 
 function ReviewContext({ data, day }: { data: Data; day: Day }) {
-  const { sessions, timeBySubject, studyTime, remaining, goals, exercises, tasks } = dayStudy(data, day, 0);
+  const { sessions, timeBySubject, studyTime, dailyTarget, remaining, goals, exercises, tasks } = dayStudy(
+    data,
+    day,
+    0,
+  );
+  const today = localToday();
+  const outcome = dailyGoalStatus(dailyTarget, studyTime, day, today);
   const subjects = data.subjects.filter((subject) => timeBySubject.has(subject.id));
   const pending = [
     ...exercises.filter(({ done }) => !done || done > day).map(({ id, title }) => ({ key: `exercise-${id}`, title })),
@@ -26,8 +32,19 @@ function ReviewContext({ data, day }: { data: Data; day: Day }) {
     <aside className="review-context" aria-labelledby="review-context-title">
       <h3 id="review-context-title">Estudo registrado</h3>
       <p className="review-context-total figures">{duration(studyTime)}</p>
+      {outcome && (
+        <p className="goal-outcome" data-outcome={outcome}>
+          {outcome === 'met'
+            ? `Meta de ${duration(dailyTarget)} cumprida`
+            : outcome === 'missed'
+              ? `Faltaram ${duration(dailyTarget - studyTime)} para a meta`
+              : `Meta do dia de ${duration(dailyTarget)}`}
+        </p>
+      )}
       {goals.length > 0 && (
-        <p className="muted">{remaining ? `Faltam ${duration(remaining)} nas metas` : 'Metas do dia atingidas'}</p>
+        <p className="muted">
+          {remaining ? `Faltam ${duration(remaining)} nas metas por matéria` : 'Metas por matéria atingidas'}
+        </p>
       )}
       {subjects.length > 0 && (
         <ul className="review-subjects" aria-label="Tempo por matéria">

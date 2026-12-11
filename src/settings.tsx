@@ -1,4 +1,5 @@
 import { Preferences } from './preferences';
+import { duration } from './study';
 import './preferences.css';
 
 export type Theme = 'light' | 'dark' | 'system';
@@ -16,6 +17,8 @@ export function readPreference(key: string) {
 export function Settings({
   theme,
   setTheme,
+  dailyGoalMinutes,
+  editDailyGoal,
   debug,
   setDebug,
   running,
@@ -28,6 +31,8 @@ export function Settings({
 }: {
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  dailyGoalMinutes: number;
+  editDailyGoal: () => void;
   debug: boolean;
   setDebug: (enabled: boolean) => void;
   running: boolean;
@@ -46,6 +51,18 @@ export function Settings({
         </h2>
       </header>
       <div className="settings-sections">
+        <section className="surface" aria-labelledby="study-preferences-title">
+          <h3 id="study-preferences-title">Estudo</h3>
+          <div className="setting-row">
+            <div>
+              <strong>Meta diária padrão</strong>
+              <p className="muted">{dailyGoalMinutes ? duration(dailyGoalMinutes * 60) : 'Sem meta padrão'}</p>
+            </div>
+            <button type="button" onClick={editDailyGoal}>
+              Editar meta padrão
+            </button>
+          </div>
+        </section>
         <section className="surface" aria-labelledby="appearance-title">
           <h3 id="appearance-title">Aparência</h3>
           <div className="setting-row">

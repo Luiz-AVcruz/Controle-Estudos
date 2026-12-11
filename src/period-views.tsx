@@ -8,6 +8,8 @@ import {
   calendarWeeks,
   clampDay,
   dayLabel,
+  dailyGoal,
+  dailyGoalStatus,
   dayStudy,
   duration,
   fullDayLabel,
@@ -214,6 +216,18 @@ export function Calendar({
               <tr key={week[0]}>
                 {week.map((day, column) => {
                   const seconds = timeByDay.get(day) ?? 0;
+                  const targetSeconds = dailyGoal(data, day) * 60;
+                  const targetStatus = dailyGoalStatus(targetSeconds, seconds, day, today);
+                  const targetStatusLabel =
+                    targetStatus === 'met'
+                      ? 'Meta diária cumprida'
+                      : targetStatus === 'missed'
+                        ? 'Meta diária não cumprida'
+                        : targetStatus === 'pending'
+                          ? day > today
+                            ? 'Meta diária planejada'
+                            : 'Meta diária em andamento'
+                          : '';
                   const planned = plannedDays.has(day);
                   const hasReview = reviewed.has(day);
                   const current = day === today;
@@ -221,6 +235,7 @@ export function Calendar({
                   const description = [
                     `${fullWeekdays[column]}, ${dayLabel(day)}`,
                     seconds > 0 ? `Tempo estudado ${duration(seconds)}` : '',
+                    targetStatusLabel,
                     planned ? 'Atividade planejada' : '',
                     hasReview ? 'Revisão do dia salva' : '',
                   ]
@@ -245,8 +260,10 @@ export function Calendar({
                         onKeyDown={(event) => onDayKey(event, day)}
                         onClick={() => setPreviewDay(day)}
                       >
-                        <span className="calendar-date" aria-hidden="true">
-                          {dayNumber(day)}
+                        <span className="calendar-date-line" aria-hidden="true">
+                          <span className="calendar-date">{dayNumber(day)}</span>
+                          {targetStatus === 'met' && <span className="target-mark target-met">✓</span>}
+                          {targetStatus === 'missed' && <span className="target-mark target-missed">−</span>}
                         </span>
                         {(planned || hasReview) && (
                           <span className="calendar-marks" aria-hidden="true">
@@ -276,6 +293,18 @@ export function Calendar({
               <span className="review-mark" aria-hidden="true" /> Revisão do dia
             </span>
           )}
+          <span>
+            <span className="target-mark target-met" aria-hidden="true">
+              ✓
+            </span>{' '}
+            Meta cumprida
+          </span>
+          <span>
+            <span className="target-mark target-missed" aria-hidden="true">
+              −
+            </span>{' '}
+            Meta não cumprida
+          </span>
           <span>Durações indicam tempo estudado</span>
         </p>
         <form className="calendar-jump" onSubmit={jumpToDate}>
@@ -298,6 +327,7 @@ export function Calendar({
         <CalendarPreview
           data={data}
           day={previewDay}
+          today={today}
           live={live}
           open={() => openDay(previewDay)}
           openLabel={destination === 'plan' ? 'Abrir Estudo neste dia' : 'Abrir histórico do dia'}
@@ -312,6 +342,7 @@ export function Calendar({
 function CalendarPreview({
   data,
   day,
+  today,
   live,
   open,
   openLabel,
@@ -320,13 +351,23 @@ function CalendarPreview({
 }: {
   data: Data;
   day: Day;
+  today: Day;
   live: number;
   open: () => void;
   openLabel: string;
   hasReview: boolean;
   openReview: (opener: HTMLButtonElement) => void;
 }) {
-  const { goals, exercises, tasks, studyTime, goalTime, timeBySubject } = dayStudy(data, day, live);
+  const { goals, exercises, tasks, studyTime, dailyTarget, timeBySubject } = dayStudy(data, day, live);
+  const targetStatus = dailyGoalStatus(dailyTarget, studyTime, day, today);
+  const dailyStatusLabel =
+    targetStatus === 'met'
+      ? 'Cumprida'
+      : targetStatus === 'missed'
+        ? `Não cumprida · faltaram ${duration(dailyTarget - studyTime)}`
+        : day > today
+          ? 'Planejada'
+          : `Em andamento · faltam ${duration(Math.max(0, dailyTarget - studyTime))}`;
   const subjects = data.subjects.filter(
     (subject) => timeBySubject.has(subject.id) || goals.some((goal) => goal.subject === subject.id),
   );
@@ -355,7 +396,10 @@ function CalendarPreview({
         </div>
         <div>
           <dt>Meta do dia</dt>
-          <dd className={goalTime ? 'figures' : 'muted'}>{goalTime ? duration(goalTime) : 'Sem meta'}</dd>
+          <dd className={dailyTarget ? 'figures' : 'muted'}>
+            {dailyTarget ? duration(dailyTarget) : 'Sem meta definida'}
+          </dd>
+          {dailyTarget > 0 && <dd className="preview-goal-status">{dailyStatusLabel}</dd>}
         </div>
       </dl>
       {!subjects.length && !items.length && <p className="muted">Nenhum estudo ou item planejado.</p>}
@@ -367,7 +411,7 @@ function CalendarPreview({
               <li key={subject.id}>
                 <span>
                   {subject.name}
-                  {goal && <small>Meta de {duration(goal.minutes * 60)}</small>}
+                  {goal && <small>Meta da matéria: {duration(goal.minutes * 60)}</small>}
                 </span>
                 <strong className="figures">{duration(timeBySubject.get(subject.id) ?? 0)}</strong>
               </li>

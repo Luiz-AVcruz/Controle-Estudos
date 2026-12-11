@@ -1,4 +1,13 @@
-import { dayStudy, duration, fullDayLabel, MAX_DAY, MIN_DAY, sessionTime } from './study.ts';
+import {
+  dailyGoalStatus,
+  dayStudy,
+  duration,
+  fullDayLabel,
+  localToday,
+  MAX_DAY,
+  MIN_DAY,
+  sessionTime,
+} from './study.ts';
 import type { Data, Day, Session } from './study.ts';
 
 export type DayReview = {
@@ -53,10 +62,29 @@ function sessionMarkdown(data: Data, session: Session) {
   return lines.join('\n');
 }
 
-export function reviewMarkdown(data: Data, day: Day, review: DayReview): string {
+function dailyTargetSummary(
+  targetSeconds: number,
+  studyTime: number,
+  day: Day,
+  today: Day,
+  status: 'met' | 'missed' | 'pending' | null,
+) {
+  if (!targetSeconds) return 'Sem meta definida';
+  if (status === 'met') return `Cumprida — ${duration(studyTime)} de ${duration(targetSeconds)}`;
+  if (status === 'missed') {
+    return `Não cumprida — ${duration(studyTime)} de ${duration(targetSeconds)} (faltaram ${duration(targetSeconds - studyTime)})`;
+  }
+  if (day > today) return `Planejada — ${duration(studyTime)} de ${duration(targetSeconds)}`;
+  return `Em andamento — ${duration(studyTime)} de ${duration(targetSeconds)} (faltam ${duration(Math.max(0, targetSeconds - studyTime))})`;
+}
+
+export function reviewMarkdown(data: Data, day: Day, review: DayReview, today: Day = localToday()): string {
   if (!validDay(day)) throw new RangeError(`Data inválida: ${day}`);
+  if (!validDay(today)) throw new RangeError(`Data de referência inválida: ${today}`);
 
   const daily = dayStudy(data, day, 0);
+  const targetStatus = dailyGoalStatus(daily.dailyTarget, daily.studyTime, day, today);
+  const dailyGoalSummary = dailyTargetSummary(daily.dailyTarget, daily.studyTime, day, today, targetStatus);
   const sessions = daily.sessions;
   const subjectIds = new Set([...daily.timeBySubject.keys(), ...daily.goals.map((goal) => goal.subject)]);
   const exercises = new Map(daily.exercises.map((exercise) => [exercise.id, exercise]));
@@ -69,7 +97,7 @@ export function reviewMarkdown(data: Data, day: Day, review: DayReview): string 
 
   const sections = [
     `# Revisão de estudo — ${day}\n\n${fullDayLabel(day)}`,
-    `## Resumo\n\n**Tempo estudado:** ${duration(daily.studyTime)}`,
+    `## Resumo\n\n**Tempo estudado:** ${duration(daily.studyTime)}\n\n**Meta diária:** ${dailyGoalSummary}`,
   ];
 
   if (subjectIds.size) {

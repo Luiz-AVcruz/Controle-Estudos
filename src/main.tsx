@@ -13,8 +13,10 @@ import {
   MAX_DAY,
   MIN_DAY,
   clampDay,
+  dailyGoalStatus,
   dayLabel,
   dayStudy,
+  defaultDailyGoal,
   duration,
   fullDayLabel,
   localToday,
@@ -30,6 +32,8 @@ const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url
 type View = 'plan' | 'calendar' | 'history' | 'tracking' | 'settings';
 type Editor =
   | { kind: 'goal'; subject: Subject; minutes: number; day: Day }
+  | { kind: 'daily_goal'; day: Day; minutes: number; hasOverride: boolean }
+  | { kind: 'daily_goal_default'; minutes: number }
   | { kind: 'subject' | 'exercise' | 'reuse'; day: Day }
   | { kind: 'task'; day: Day; fromReview?: string }
   | { kind: 'delete_task' | 'delete_exercise'; day: Day; id: number; title: string }
@@ -42,6 +46,9 @@ type Snapshot = { data: Data; interrupted: boolean; elapsed: number; today: Day;
 type Action =
   | { type: 'subject'; name: string }
   | { type: 'goal'; day: Day; subject: number; minutes: number }
+  | { type: 'daily_goal_override'; day: Day; minutes: number | null }
+  | { type: 'daily_goal_default'; minutes: number }
+  | { type: 'move_subject'; id: number; direction: 'up' | 'down' }
   | { type: 'task'; day: Day; title: string }
   | { type: 'toggle_task' | 'delete_task'; id: number }
   | { type: 'exercise'; day: Day; subject: number; title: string }
@@ -124,6 +131,8 @@ function App() {
   });
   const [debug, setDebug] = useState(() => readPreference('horas.debug') === 'true');
   const [editor, setEditor] = useState<Editor>();
+  const [ordering, setOrdering] = useState(false);
+  const subjectList = useRef<HTMLElement>(null);
   const [review, setReview] = useState<{ day: Day; initial: DayReview; opener: HTMLButtonElement }>();
   const [alreadyStudying, setAlreadyStudying] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -242,6 +251,15 @@ function App() {
 
   const act = (action: Action) => run(async () => receive(await tauri!.core.invoke<Snapshot>('apply', { action })));
 
+  async function moveSubject(id: number, direction: 'up' | 'down') {
+    if (!(await act({ type: 'move_subject', id, direction }))) return;
+    requestAnimationFrame(() => {
+      const row = subjectList.current?.querySelector(`[data-subject="${id}"]`);
+      const sameButton = row?.querySelector<HTMLButtonElement>(`[data-direction="${direction}"]:enabled`);
+      (sameButton ?? row?.querySelector<HTMLButtonElement>('[data-direction]:enabled'))?.focus();
+    });
+  }
+
   function openReview(day: Day, opener: HTMLButtonElement) {
     void run(async () => {
       const initial = await tauri!.core.invoke<DayReview>('open_review', { day });
@@ -285,10 +303,13 @@ function App() {
     tasks,
     studyTime,
     goalTime,
-    remaining,
+    dailyTarget,
     timeBySubject,
     timeByExercise,
   } = dayStudy(data, selected, live);
+  const goalOutcome = dailyGoalStatus(dailyTarget, studyTime, selected, today);
+  const defaultMinutes = defaultDailyGoal(data, today);
+  const hasOverride = data.daily_goal_overrides?.some((goal) => goal.day === selected) ?? false;
   const total = (s: Session) => sessionTime(s, data.active, live);
   const elapsed = current ? total(current) : 0;
   const periodProps = { data, selected, today, live };
@@ -358,6 +379,12 @@ function App() {
         break;
       case 'goal':
         action = { type: 'goal', day: editor.day, subject: editor.subject.id, minutes: Number(get(form, 'minutes')) };
+        break;
+      case 'daily_goal':
+        action = { type: 'daily_goal_override', day: editor.day, minutes: Number(get(form, 'minutes')) };
+        break;
+      case 'daily_goal_default':
+        action = { type: 'daily_goal_default', minutes: Number(get(form, 'minutes')) };
         break;
       case 'subject':
         action = { type: 'subject', name: title };
@@ -484,15 +511,36 @@ function App() {
             </div>
             <div>
               <dt>Meta do dia</dt>
-              <dd className={goals.length ? 'figures' : 'muted'}>{goals.length ? duration(goalTime) : 'Sem meta'}</dd>
+              <dd>
+                <span className={dailyTarget ? 'figures' : 'muted'}>
+                  {dailyTarget ? duration(dailyTarget) : 'Sem meta'}
+                </span>
+                {goalOutcome && (
+                  <span className="goal-outcome" data-outcome={goalOutcome}>
+                    {goalOutcome === 'met'
+                      ? 'Cumprida'
+                      : goalOutcome === 'missed'
+                        ? `Não cumprida · faltaram ${duration(dailyTarget - studyTime)}`
+                        : selected > today
+                          ? 'Planejada'
+                          : `Faltam ${duration(dailyTarget - studyTime)}`}
+                  </span>
+                )}
+              </dd>
             </div>
-            {goals.length > 0 && (
+            {!!goalTime && (
               <div>
-                <dt>Falta nas metas</dt>
-                <dd className="figures">{duration(remaining)}</dd>
+                <dt>Metas por matéria</dt>
+                <dd className="figures">{duration(goalTime)}</dd>
               </div>
             )}
           </dl>
+          <button
+            type="button"
+            onClick={() => openEditor({ kind: 'daily_goal', day: selected, minutes: dailyTarget / 60, hasOverride })}
+          >
+            {dailyTarget ? 'Editar meta do dia' : 'Definir meta do dia'}
+          </button>
           <button
             type="button"
             className="review-trigger"
@@ -695,6 +743,29 @@ function App() {
               {historyMode === 'sessions' ? (
                 <>
                   {dateHeader}
+                  {goals.length > 0 && (
+                    <details className="surface history-goals">
+                      <summary>Resultado por matéria</summary>
+                      <ul>
+                        {goals.map((goal) => {
+                          const seconds = timeBySubject.get(goal.subject) ?? 0;
+                          const target = goal.minutes * 60;
+                          const outcome = dailyGoalStatus(target, seconds, selected, today);
+                          return (
+                            <li key={goal.subject}>
+                              <strong>{subjectName(goal.subject)}</strong>
+                              <span className="figures">
+                                {duration(seconds)} / {duration(target)}
+                              </span>
+                              <span className="goal-outcome" data-outcome={outcome}>
+                                {outcome === 'met' ? 'Cumprida' : outcome === 'missed' ? 'Não cumprida' : 'Pendente'}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </details>
+                  )}
                   <HistorySessions
                     key={selected}
                     data={data}
@@ -714,23 +785,57 @@ function App() {
           {view === 'plan' && (
             <section aria-labelledby="day-title">
               <div className="study-desk">
-                <section className="surface desk-subjects" aria-labelledby="desk-subjects">
+                <section className="surface desk-subjects" aria-labelledby="desk-subjects" ref={subjectList}>
                   <div className="between surface-head">
                     <h3 id="desk-subjects">Matérias</h3>
-                    <button type="button" onClick={() => openEditor({ kind: 'subject', day: selected })}>
-                      Nova matéria
-                    </button>
+                    <div className="inline">
+                      {data.subjects.length > 1 && (
+                        <button type="button" aria-pressed={ordering} onClick={() => setOrdering(!ordering)}>
+                          {ordering ? 'Concluir ordem' : 'Ordenar matérias'}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => openEditor({ kind: 'subject', day: selected })}>
+                        Nova matéria
+                      </button>
+                    </div>
                   </div>
                   {!data.subjects.length && <p className="muted">Adicione uma matéria para começar a cronometrar.</p>}
-                  {data.subjects.map((subject) => {
+                  {data.subjects.map((subject, index) => {
                     const goal = goals.find((g) => g.subject === subject.id);
                     const time = timeBySubject.get(subject.id) ?? 0;
                     const met = goal && time >= goal.minutes * 60;
                     return (
-                      <div className="subject" key={subject.id}>
+                      <div className="subject" key={subject.id} data-subject={subject.id}>
                         <div className="between">
                           <strong>{subject.name}</strong>
-                          <span className="figures">{duration(time)}</span>
+                          {ordering ? (
+                            <div
+                              className="inline subject-order"
+                              role="group"
+                              aria-label={`Posição de ${subject.name}`}
+                            >
+                              <button
+                                type="button"
+                                data-direction="up"
+                                disabled={index === 0}
+                                aria-label={`Subir ${subject.name}`}
+                                onClick={() => void moveSubject(subject.id, 'up')}
+                              >
+                                ↑
+                              </button>
+                              <button
+                                type="button"
+                                data-direction="down"
+                                disabled={index === data.subjects.length - 1}
+                                aria-label={`Descer ${subject.name}`}
+                                onClick={() => void moveSubject(subject.id, 'down')}
+                              >
+                                ↓
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="figures">{duration(time)}</span>
+                          )}
                         </div>
                         {goal && (
                           <progress
@@ -913,6 +1018,8 @@ function App() {
             <Settings
               theme={theme}
               setTheme={setTheme}
+              dailyGoalMinutes={defaultMinutes}
+              editDailyGoal={() => openEditor({ kind: 'daily_goal_default', minutes: defaultMinutes })}
               debug={debug}
               setDebug={setDebug}
               running={running}
@@ -973,6 +1080,8 @@ function App() {
                 ? `Meta de ${editor.subject.name}`
                 : {
                     subject: 'Nova matéria',
+                    daily_goal: 'Meta do dia',
+                    daily_goal_default: 'Meta diária padrão',
                     exercise: 'Novo exercício',
                     reuse: 'Reaproveitar exercício',
                     task: 'Novo afazer',
@@ -1104,6 +1213,32 @@ function App() {
                   Minutos
                   <input type="number" name="minutes" min="1" max="1440" step="1" required />
                 </label>
+              ) : editor.kind === 'daily_goal' || editor.kind === 'daily_goal_default' ? (
+                <>
+                  {editor.kind === 'daily_goal' && <p className="muted">{fullDayLabel(editor.day)}</p>}
+                  <label>
+                    Minutos
+                    <input type="number" name="minutes" min="0" max="1440" defaultValue={editor.minutes} required />
+                  </label>
+                  <p className="muted">
+                    {editor.kind === 'daily_goal_default'
+                      ? 'Vale a partir de hoje. Use 0 para desativar.'
+                      : 'Use 0 para deixar esta data sem meta diária.'}
+                  </p>
+                  {editor.kind === 'daily_goal' && editor.hasOverride && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (await act({ type: 'daily_goal_override', day: editor.day, minutes: null }))
+                            dialog.current?.close();
+                        }}
+                      >
+                        Voltar ao padrão
+                      </button>
+                    </div>
+                  )}
+                </>
               ) : editor.kind === 'goal' ? (
                 <>
                   <label>
