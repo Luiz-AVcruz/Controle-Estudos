@@ -12,24 +12,12 @@
   flex-wrap: wrap;
   gap: 0.55rem 1rem;
 }
-.preferences-heading > div,
-.preferences-subhead > div:first-child {
-  display: grid;
-  gap: 0.18rem;
-}
 .preferences-heading h3 {
   font: 500 1.55rem/1.1 var(--serif);
 }
 .preferences-subhead {
-  align-items: end;
-  margin-bottom: 0.45rem;
-}
-.preferences-subhead h4,
-.startup-options h4 {
-  font-size: 1rem;
-}
-.preferences-subhead .inline {
-  gap: 0.35rem;
+  justify-content: start;
+  gap: 0.22rem 0.4rem;
 }
 .preferences-subhead button,
 .preferences-heading button,
@@ -170,6 +158,9 @@
   padding-top: 0.7rem;
   border-top: 1px solid var(--rule);
 }
+.preferences-actions button {
+  margin-inline-start: auto;
+}
 .preference-error {
   color: var(--error-ink);
 }
@@ -178,12 +169,6 @@
 }
 
 @media (max-width: 520px) {
-  .preferences-heading {
-    align-items: start;
-  }
-  .preferences-heading button {
-    width: 100%;
-  }
   .preferences-actions {
     align-items: stretch;
     flex-direction: column;

@@ -37,6 +37,7 @@ export function HistorySessions({
         {data.subjects.length > 0 && (
           <button
             type="button"
+            className="text-action add-action"
             onClick={(event) => {
               event.currentTarget.focus();
               onEdit({ kind: 'manual', day });
@@ -67,13 +68,14 @@ export function HistorySessions({
                     <small>{open ? 'Sessão aberta' : 'Encerrada'}</small>
                   </span>
                   <strong className="figures">{duration(sessionTime(session, data.active, live))}</strong>
+                  <span className="history-row-arrow" aria-hidden="true" />
                 </button>
                 {expanded && <SessionDetail data={data} live={live} session={session} onEdit={onEdit} />}
               </Fragment>
             );
           })}
           {!showDetail && (
-            <p className="surface history-detail history-hint muted">
+            <p className="history-detail history-hint muted">
               Selecione uma sessão para conferir os tempos e fazer ajustes.
             </p>
           )}
@@ -187,10 +189,7 @@ export function HistoryExercises({ data, live }: HistoryProps) {
   }
 
   return (
-    <section className="surface" aria-labelledby="history-exercises">
-      <h3 id="history-exercises" className="surface-head">
-        Histórico por exercício
-      </h3>
+    <section className="surface history-exercises" aria-labelledby="history-title">
       {!data.exercises.length && <p className="muted">Nenhum exercício registrado.</p>}
       {data.exercises.map((exercise) => {
         const attempts = (attemptsByExercise.get(exercise.id) ?? []).sort((a, b) => b.day.localeCompare(a.day));

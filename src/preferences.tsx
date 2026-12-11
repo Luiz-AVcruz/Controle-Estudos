@@ -114,14 +114,17 @@ export function Preferences() {
   return (
     <section className="surface preferences" aria-labelledby="preferences-title">
       <div className="preferences-heading">
-        <div>
-          <h3 id="preferences-title">Lembretes</h3>
-          <p className="muted">Os avisos aparecem enquanto o Horas estiver aberto ou na bandeja.</p>
-        </div>
-        <button type="button" onClick={testNotification} disabled={loading || testing || saving}>
+        <h3 id="preferences-title">Lembretes</h3>
+        <button
+          type="button"
+          className="text-action"
+          onClick={testNotification}
+          disabled={loading || testing || saving}
+        >
           {testing ? 'Enviando…' : 'Testar notificação'}
         </button>
       </div>
+      <p className="muted">Os avisos aparecem enquanto o Horas estiver aberto ou na bandeja.</p>
 
       {loading ? (
         <p role="status" className="muted">
@@ -132,18 +135,22 @@ export function Preferences() {
           <fieldset className="preferences-fields" disabled={saving}>
             <div className="reminders">
               <div className="preferences-subhead">
-                <div>
-                  <h4>Lembretes</h4>
-                  <p className="muted">Escolha o horário e os dias para cada aviso.</p>
-                </div>
-                <div className="inline">
-                  <button type="button" onClick={() => addReminder('study')}>
-                    Adicionar horário de estudo
-                  </button>
-                  <button type="button" onClick={() => addReminder('goals')}>
-                    Adicionar aviso de metas
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="text-action add-action"
+                  aria-label="Adicionar horário de estudo"
+                  onClick={() => addReminder('study')}
+                >
+                  Horário de estudo
+                </button>
+                <button
+                  type="button"
+                  className="text-action add-action"
+                  aria-label="Adicionar aviso de metas"
+                  onClick={() => addReminder('goals')}
+                >
+                  Aviso de metas
+                </button>
               </div>
 
               {!draft.reminders.length ? (
@@ -310,7 +317,7 @@ export function Preferences() {
           )}
           <div className="preferences-actions">
             <span className="muted" aria-live="polite">
-              {changed ? 'Alterações não salvas' : 'Preferências atuais'}
+              {changed ? 'Alterações não salvas' : ''}
             </span>
             <button
               type="button"

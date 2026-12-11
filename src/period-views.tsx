@@ -69,23 +69,25 @@ function PeriodNavigation({
   }
   return (
     <div className="period-navigation" role="group" aria-label="Navegar por período">
-      <button
-        type="button"
-        aria-label={month ? 'Mês anterior' : 'Semana anterior'}
-        disabled={start <= MIN_DAY}
-        onClick={() => move(-1)}
-      >
-        ←
-      </button>
-      <button
-        type="button"
-        aria-label={month ? 'Próximo mês' : 'Próxima semana'}
-        disabled={end > MAX_DAY}
-        onClick={() => move(1)}
-      >
-        →
-      </button>
-      <button type="button" className="period-current" onClick={() => onChange(today)}>
+      <div className="date-stepper">
+        <button
+          type="button"
+          aria-label={month ? 'Mês anterior' : 'Semana anterior'}
+          disabled={start <= MIN_DAY}
+          onClick={() => move(-1)}
+        >
+          ‹
+        </button>
+        <button
+          type="button"
+          aria-label={month ? 'Próximo mês' : 'Próxima semana'}
+          disabled={end > MAX_DAY}
+          onClick={() => move(1)}
+        >
+          ›
+        </button>
+      </div>
+      <button type="button" className="text-action period-current" onClick={() => onChange(today)}>
         {month ? 'Mês atual' : 'Semana atual'}
       </button>
     </div>
@@ -189,13 +191,13 @@ export function Calendar({
 
   return (
     <div className="calendar-layout">
+      <header className="period-heading">
+        <h2 id="calendar-title" className="period-title" aria-live="polite" ref={title} tabIndex={-1}>
+          {monthLabel(month)}
+        </h2>
+        <PeriodNavigation date={month} period="month" today={today} onChange={showDate} />
+      </header>
       <section className="period-view" aria-labelledby="calendar-title">
-        <header className="period-heading calendar-heading">
-          <h2 id="calendar-title" className="period-title" aria-live="polite" ref={title} tabIndex={-1}>
-            {monthLabel(month)}
-          </h2>
-          <PeriodNavigation date={month} period="month" today={today} onChange={showDate} />
-        </header>
         <table
           className="calendar-grid"
           role="grid"
@@ -306,22 +308,21 @@ export function Calendar({
             </span>{' '}
             Meta não cumprida
           </span>
-          <span>Durações indicam tempo estudado</span>
         </p>
         <form className="calendar-jump" onSubmit={jumpToDate}>
-          <label htmlFor="calendar-date-entry">Ir para uma data</label>
-          <div className="inline">
-            <input
-              id="calendar-date-entry"
-              name="date"
-              placeholder="DD/MM/AAAA"
-              size={12}
-              maxLength={10}
-              required
-              onInput={(event) => event.currentTarget.setCustomValidity('')}
-            />
-            <button>Ver data</button>
-          </div>
+          <label htmlFor="calendar-date-entry">Ir para</label>
+          <input
+            id="calendar-date-entry"
+            name="date"
+            placeholder="DD/MM/AAAA"
+            size={12}
+            maxLength={10}
+            required
+            onInput={(event) => event.currentTarget.setCustomValidity('')}
+          />
+          <button type="submit" className="text-action">
+            Ver data
+          </button>
         </form>
       </section>
       <div className="calendar-side">
@@ -331,7 +332,7 @@ export function Calendar({
           today={today}
           live={live}
           open={() => openDay(previewDay)}
-          openLabel={destination === 'plan' ? 'Abrir Estudo neste dia' : 'Abrir histórico do dia'}
+          openLabel={destination === 'plan' ? 'Abrir em Estudo' : 'Abrir no Histórico'}
           hasReview={reviewed.has(previewDay)}
           openReview={(opener) => openReview(previewDay, opener)}
         />
@@ -381,6 +382,19 @@ function CalendarPreview({
           <time dateTime={day}>{fullDayLabel(day)}</time>
         </h3>
       </header>
+      <div className="preview-actions">
+        <button type="button" className="primary" onClick={open}>
+          {openLabel}
+        </button>
+        <button
+          type="button"
+          className="review-trigger text-action"
+          data-reviewed={hasReview || undefined}
+          onClick={(event) => openReview(event.currentTarget)}
+        >
+          {hasReview ? 'Ver revisão' : 'Revisar dia'}
+        </button>
+      </div>
       <dl className="preview-totals">
         <div>
           <dt>Estudado</dt>
@@ -438,19 +452,6 @@ function CalendarPreview({
           ))}
         </ul>
       )}
-      <div className="preview-open preview-actions">
-        <button type="button" className="primary" onClick={open}>
-          {openLabel}
-        </button>
-        <button
-          type="button"
-          className="review-trigger"
-          data-reviewed={hasReview || undefined}
-          onClick={(event) => openReview(event.currentTarget)}
-        >
-          {hasReview ? 'Ver revisão' : 'Revisar dia'}
-        </button>
-      </div>
     </section>
   );
 }
@@ -559,11 +560,11 @@ export function Tracking({
 
   return (
     <section className="period-view tracking" aria-labelledby="tracking-title">
-      <header className="period-heading tracking-heading">
+      <header className="period-heading">
         <h2 id="tracking-title" className="period-title" aria-live="polite">
           {period === 'week' ? rangeLabel(range) : monthLabel(anchor)}
         </h2>
-        <div className="between tracking-tools">
+        <div className="tracking-tools">
           <div className="period-choice" role="group" aria-label="Intervalo do acompanhamento">
             <button type="button" aria-pressed={period === 'week'} onClick={() => setPeriod('week')}>
               Semana
@@ -581,8 +582,8 @@ export function Tracking({
             <h3 ref={detailHeading} tabIndex={-1}>
               {subject.name}
             </h3>
-            <button type="button" onClick={() => showSubject()}>
-              Comparar matérias
+            <button type="button" className="text-action" onClick={() => showSubject()}>
+              <span aria-hidden="true">‹ </span>Comparar matérias
             </button>
           </div>
           <dl className="report-totals">
@@ -672,7 +673,7 @@ export function Tracking({
           </section>
         </>
       ) : (
-        <section className="subject-report" aria-labelledby="subjects-title">
+        <section className="surface subject-report" aria-labelledby="subjects-title">
           <h3 id="subjects-title" ref={comparisonHeading} tabIndex={-1}>
             Comparar matérias
           </h3>

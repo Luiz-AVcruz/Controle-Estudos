@@ -94,7 +94,7 @@ export function StudySubjects({
     <section className="surface desk-subjects" aria-labelledby="desk-subjects">
       <div className="between surface-head">
         <h3 id="desk-subjects">Matérias</h3>
-        <button type="button" className="text-action" onClick={add}>
+        <button type="button" className="text-action add-action" onClick={add}>
           Nova matéria
         </button>
       </div>
@@ -176,7 +176,7 @@ export function StudySubjects({
                 <div className="subject-meta">
                   <button
                     type="button"
-                    className="text-action"
+                    className="text-action subject-goal"
                     aria-label={`${target ? 'Editar' : 'Definir'} meta de ${subject.name}`}
                     onClick={() => editGoal(subject)}
                   >
@@ -196,7 +196,7 @@ export function StudySubjects({
                   />
                 )}
               </div>
-              <strong className="subject-time figures">{duration(time)}</strong>
+              <strong className={`subject-time figures${time === 0 ? ' muted' : ''}`}>{duration(time)}</strong>
               <button
                 type="button"
                 className="subject-start"

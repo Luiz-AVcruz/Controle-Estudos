@@ -4,11 +4,11 @@
 
 .period-heading {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.85rem 1rem;
-  margin-bottom: 1.25rem;
+  gap: 0.7rem 1rem;
+  margin-bottom: 1rem;
 }
 
 .period-title {
@@ -25,15 +25,12 @@
   align-items: center;
   gap: 0.3rem;
 }
-.period-navigation button {
-  min-width: 36px;
-}
 .period-navigation .period-current {
-  margin-left: 0.22rem;
+  min-height: 36px;
 }
 .period-choice {
   display: inline-flex;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--rule);
   border-radius: 4px;
   overflow: visible;
 }
@@ -48,21 +45,26 @@
   border-radius: 0 3px 3px 0;
 }
 .period-choice button + button {
-  border-left: 1px solid var(--edge);
+  border-left: 1px solid var(--rule);
 }
 .period-choice button[aria-pressed='true'] {
-  background: var(--green);
-  color: var(--on-green);
+  background: var(--calendar-selected);
+  color: var(--green);
+  font-weight: 600;
 }
 .period-choice button[aria-pressed='true']:hover:not(:disabled) {
-  background: var(--green-hover);
+  background: var(--calendar-selected-hover);
 }
 
 .calendar-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(16rem, 0.54fr);
   align-items: start;
-  gap: clamp(1rem, 3.4vw, 2.65rem);
+  gap: 0.9rem clamp(1rem, 2.2vw, 1.55rem);
+}
+.calendar-layout > .period-heading {
+  grid-column: 1 / -1;
+  margin: 0;
 }
 .calendar-layout > .period-view {
   min-width: 0;
@@ -73,15 +75,16 @@
   min-width: 0;
 }
 .calendar-jump {
-  margin-top: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.65rem;
   color: var(--muted);
   font-size: 0.87rem;
 }
-.calendar-jump .inline {
-  margin-top: 0.25rem;
-  color: var(--ink);
-}
 .calendar-jump input {
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 .calendar-preview {
@@ -162,10 +165,6 @@
 .preview-check[data-done='true'] {
   border-color: var(--green);
   background: var(--calendar-selected);
-}
-.preview-open {
-  width: 100%;
-  margin-top: 0.9rem;
 }
 
 @container journal (max-width: 47rem) {
@@ -316,8 +315,15 @@
   inset-inline-end: 0.6rem;
 }
 .preview-actions {
-  display: grid;
-  gap: 0.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+  margin-top: 0.85rem;
+}
+.preview-actions button {
+  min-height: 34px;
+  font-size: 0.9rem;
 }
 .calendar-key {
   display: flex;
@@ -334,11 +340,10 @@
   gap: 0.4rem;
 }
 
-.tracking-heading {
-  align-items: stretch;
-  flex-direction: column;
-}
 .tracking-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.45rem 1rem;
 }
 .report-totals {
@@ -450,7 +455,7 @@
 }
 
 .subject-report {
-  margin-top: 1.45rem;
+  margin-top: 0.95rem;
 }
 .subject-totals {
   width: 100%;
@@ -483,7 +488,10 @@
   font-weight: 600;
 }
 .subject-totals tbody th:first-child {
-  padding-block: 0.1rem;
+  padding-block: 0.28rem;
+}
+.subject-totals tbody tr:last-child > * {
+  border-bottom: 0;
 }
 .subject-totals small {
   display: block;

@@ -1,24 +1,16 @@
 import { useRef } from 'react';
 import type { ReactNode } from 'react';
 
-export function PlannedGroups<T extends { id: number; done: unknown }>({
+export function PlannedItems<T extends { done: unknown }>({
   items,
   render,
 }: {
   items: T[];
   render: (item: T) => ReactNode;
 }) {
-  return [false, true].flatMap((done) => {
-    const group = items.filter((item) => Boolean(item.done) === done);
-    return group.length
-      ? [
-          <h4 className="planned-group-title" key={String(done)}>
-            {done ? 'Concluídos' : 'Pendentes'}
-          </h4>,
-          ...group.map(render),
-        ]
-      : [];
-  });
+  const pending = items.filter((item) => !item.done);
+  const done = items.filter((item) => item.done);
+  return [...pending, ...done].map(render);
 }
 
 export function ItemActions({
@@ -56,8 +48,8 @@ export function ItemActions({
         }
       }}
     >
-      <summary aria-label={`Opções para ${title}`} ref={trigger}>
-        Opções
+      <summary className="item-trigger" aria-label={`Opções para ${title}`} title="Opções" ref={trigger}>
+        <span aria-hidden="true">···</span>
       </summary>
       <div className="item-options" role="group" aria-label={`Ações para ${title}`}>
         {(

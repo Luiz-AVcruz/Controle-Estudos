@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ItemActions, PlannedGroups } from './planned-items';
+import { ItemActions, PlannedItems } from './planned-items';
 import { Settings, readPreference } from './settings';
 import type { Theme } from './settings';
 import { Calendar, Tracking } from './period-views';
@@ -473,83 +473,86 @@ function App() {
     return true;
   }
 
-  const dateHeader = (
-    <header className="desk-day">
-      <div className="day-title">
-        <h2 id="day-title" ref={dayHeading} tabIndex={-1}>
-          <time dateTime={selected}>{fullDayLabel(selected)}</time>
-        </h2>
+  const dateTitle = (
+    <h2 className="period-title" id="day-title" ref={dayHeading} tabIndex={-1}>
+      <time dateTime={selected}>{fullDayLabel(selected)}</time>
+    </h2>
+  );
+
+  const dateControls = (
+    <div className="date-controls" role="group" aria-label="Navegação por dia">
+      <div className="date-stepper">
+        <button
+          type="button"
+          aria-label="Dia anterior"
+          disabled={selected <= MIN_DAY}
+          onClick={() => setDay(shift(selected, -1))}
+        >
+          ‹
+        </button>
+        <button
+          type="button"
+          className="date-picker-button"
+          aria-label={`Abrir calendário em ${dayLabel(selected)}`}
+          onClick={() => openCalendar(view === 'history' ? 'history' : 'plan')}
+        >
+          {dayLabel(selected)}
+        </button>
+        <button
+          type="button"
+          aria-label="Dia seguinte"
+          disabled={selected >= MAX_DAY}
+          onClick={() => setDay(shift(selected, 1))}
+        >
+          ›
+        </button>
       </div>
-      <div className="day-toolbar">
-        <div className="inline date-controls" role="group" aria-label="Navegação por dia">
-          <button
-            type="button"
-            aria-label="Dia anterior"
-            disabled={selected <= MIN_DAY}
-            onClick={() => setDay(shift(selected, -1))}
-          >
-            ←
-          </button>
-          <button
-            type="button"
-            className="date-picker-button"
-            aria-label={`Abrir calendário em ${dayLabel(selected)}`}
-            onClick={() => openCalendar(view === 'history' ? 'history' : 'plan')}
-          >
-            {dayLabel(selected)}
-          </button>
-          <button
-            type="button"
-            aria-label="Dia seguinte"
-            disabled={selected >= MAX_DAY}
-            onClick={() => setDay(shift(selected, 1))}
-          >
-            →
-          </button>
-          <button
-            type="button"
-            aria-current={selected === today ? 'date' : undefined}
-            onClick={() => setDay(undefined)}
-          >
-            Hoje
-          </button>
+      <button
+        type="button"
+        className="text-action current-day"
+        aria-current={selected === today ? 'date' : undefined}
+        onClick={() => setDay(undefined)}
+      >
+        Hoje
+      </button>
+    </div>
+  );
+
+  const daySummary = (
+    <div className="day-summary" role="group" aria-label="Resumo do dia">
+      <dl className="overview">
+        <div>
+          <dt>Estudado</dt>
+          <dd className="figures">{duration(studyTime)}</dd>
         </div>
-        <div className="day-summary">
-          <dl className="overview">
-            <div>
-              <dt>Estudado</dt>
-              <dd className="figures">{duration(studyTime)}</dd>
-            </div>
-            <div>
-              <dt>Meta do dia</dt>
-              <dd>
-                <button
-                  type="button"
-                  className={`text-action day-target${dailyTarget ? ' figures' : ''}`}
-                  aria-label={dailyTarget ? `Editar meta do dia (${duration(dailyTarget)})` : 'Definir meta do dia'}
-                  onClick={() => openEditor({ kind: 'goal', day: selected, scope: 'day' })}
-                >
-                  {dailyTarget ? duration(dailyTarget) : 'Definir meta'}
-                </button>
-                {goalOutcome && (
-                  <span className="goal-outcome" data-outcome={goalOutcome}>
-                    {dailyGoalLabel(dailyTarget, studyTime, selected, today)}
-                  </span>
-                )}
-              </dd>
-            </div>
-          </dl>
-          <button
-            type="button"
-            className="review-trigger text-action"
-            data-reviewed={reviewDays.includes(selected) || undefined}
-            onClick={(event) => openReview(selected, event.currentTarget)}
-          >
-            {reviewDays.includes(selected) ? 'Ver revisão' : 'Revisar dia'}
-          </button>
+        <div>
+          <dt>Meta do dia</dt>
+          <dd>
+            <button
+              type="button"
+              className={`text-action day-target${dailyTarget ? ' figures' : ''}`}
+              aria-label={dailyTarget ? `Editar meta do dia (${duration(dailyTarget)})` : 'Definir meta do dia'}
+              onClick={() => openEditor({ kind: 'goal', day: selected, scope: 'day' })}
+            >
+              {dailyTarget ? duration(dailyTarget) : 'Definir meta'}
+            </button>
+            {goalOutcome && (
+              <span className="goal-outcome" data-outcome={goalOutcome}>
+                {dailyGoalLabel(dailyTarget, studyTime, selected, today)}
+              </span>
+            )}
+          </dd>
         </div>
-      </div>
-    </header>
+      </dl>
+      <button
+        type="button"
+        className="review-trigger text-action"
+        data-reviewed={reviewDays.includes(selected) || undefined}
+        onClick={(event) => openReview(selected, event.currentTarget)}
+      >
+        {reviewDays.includes(selected) ? 'Ver revisão' : 'Revisar dia'}
+      </button>
+    </div>
   );
 
   const startToggle = data.subjects.length > 0 && (
@@ -566,107 +569,107 @@ function App() {
 
   const timer = (
     <section className="timer" data-idle-plan={idlePlan || undefined} aria-labelledby="timer-title">
-      <div className="timer-face">
-        <div className="timer-header">
-          <h2 id="timer-title" ref={timerHeading} tabIndex={-1}>
-            Cronômetro
-          </h2>
-          {current && (
-            <p
-              className="session-state"
-              role="status"
-              data-state={interrupted ? 'interrupted' : running ? 'running' : 'paused'}
-            >
-              {timerState}
-            </p>
-          )}
-        </div>
-        <div className="clock" role="timer" aria-label="Tempo da sessão">
-          {clock(elapsed)}
-        </div>
-        <div className="minute-ruler" aria-hidden="true">
-          <progress value={elapsed % 60} max={60} />
-        </div>
+      <div className="timer-header">
+        <h2 id="timer-title" ref={timerHeading} tabIndex={-1}>
+          Cronômetro
+        </h2>
         {current && (
-          <div className="timer-subject">
-            <p>{subjectName(current.subject)}</p>
-            {current.day !== today && <time dateTime={current.day}>{dayLabel(current.day)}</time>}
-          </div>
+          <p
+            className="session-state"
+            role="status"
+            data-state={interrupted ? 'interrupted' : running ? 'running' : 'paused'}
+          >
+            {timerState}
+          </p>
         )}
       </div>
-      {idlePlan && (
-        <div className="idle-timer-note">
-          <p className="muted">{data.subjects.length ? 'Inicie em Matérias.' : 'Sem sessão'}</p>
-          {startToggle}
+      <div className="timer-body">
+        <div className="timer-face">
+          {current && (
+            <div className="timer-subject">
+              <p>{subjectName(current.subject)}</p>
+              {current.day !== today && <time dateTime={current.day}>{dayLabel(current.day)}</time>}
+            </div>
+          )}
+          <div className="timer-dial">
+            <div className="clock" role="timer" aria-label="Tempo da sessão">
+              {clock(elapsed)}
+            </div>
+            <div className="minute-ruler" aria-hidden="true">
+              <progress value={elapsed % 60} max={60} />
+            </div>
+          </div>
         </div>
-      )}
-      {current && (
-        <div className="timer-controls">
-          {interrupted ? (
-            <Form
-              className="timer-form"
-              submit={(form) => act({ type: 'recover', seconds: Number(get(form, 'seconds')) })}
-            >
-              <label>
-                Tempo estudado no trecho em aberto (segundos)
-                <input name="seconds" type="number" min="0" max="2678400" required />
-              </label>
-              <button className="primary">Recuperar e pausar</button>
-            </Form>
-          ) : (
-            <>
-              <label>
-                Exercício atual
-                <select
-                  value={currentAttempt?.exercise ?? ''}
-                  onChange={(e) => void act({ type: 'select', exercise: Number(e.target.value) || null })}
-                >
-                  <option value="">Sem exercício</option>
-                  {data.exercises
-                    .filter((e) => e.subject === current.subject)
-                    .map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.title}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {currentAttempt && (
-                <div className="attempt-time between">
-                  <span>
-                    Neste exercício <strong className="figures">{duration(currentAttempt.seconds + live)}</strong>
-                  </span>
-                  {data.exercises.find((e) => e.id === currentAttempt.exercise)?.done == null && (
+        {idlePlan && startToggle}
+        {current && (
+          <div className="timer-controls">
+            {interrupted ? (
+              <Form
+                className="timer-form"
+                submit={(form) => act({ type: 'recover', seconds: Number(get(form, 'seconds')) })}
+              >
+                <label>
+                  Tempo estudado no trecho em aberto (segundos)
+                  <input name="seconds" type="number" min="0" max="2678400" required />
+                </label>
+                <button className="primary">Recuperar e pausar</button>
+              </Form>
+            ) : (
+              <>
+                <label>
+                  Exercício atual
+                  <select
+                    value={currentAttempt?.exercise ?? ''}
+                    onChange={(e) => void act({ type: 'select', exercise: Number(e.target.value) || null })}
+                  >
+                    <option value="">Sem exercício</option>
+                    {data.exercises
+                      .filter((e) => e.subject === current.subject)
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.title}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {currentAttempt && (
+                  <div className="attempt-time between">
+                    <span>
+                      Neste exercício <strong className="figures">{duration(currentAttempt.seconds + live)}</strong>
+                    </span>
+                    {data.exercises.find((e) => e.id === currentAttempt.exercise)?.done == null && (
+                      <button
+                        onClick={() =>
+                          void act({ type: 'toggle_exercise', id: currentAttempt.exercise, day: current.day })
+                        }
+                      >
+                        Marcar concluído
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="inline timer-actions">
+                  <button className="primary" onClick={() => void act({ type: running ? 'pause' : 'resume' })}>
+                    {running ? 'Pausar' : 'Retomar'}
+                  </button>
+                  <button onClick={() => void completeSession()}>Finalizar</button>
+                  {data.subjects.length > 1 && (
                     <button
-                      onClick={() =>
-                        void act({ type: 'toggle_exercise', id: currentAttempt.exercise, day: current.day })
-                      }
+                      className="text-action"
+                      onClick={(event) => {
+                        event.currentTarget.focus();
+                        openEditor({ kind: 'switch_subject', subject: current.subject });
+                      }}
                     >
-                      Marcar concluído
+                      Trocar matéria…
                     </button>
                   )}
                 </div>
-              )}
-              <div className="inline timer-actions">
-                <button className="primary" onClick={() => void act({ type: running ? 'pause' : 'resume' })}>
-                  {running ? 'Pausar' : 'Retomar'}
-                </button>
-                <button onClick={() => void completeSession()}>Finalizar</button>
-                {data.subjects.length > 1 && (
-                  <button
-                    onClick={(event) => {
-                      event.currentTarget.focus();
-                      openEditor({ kind: 'switch_subject', subject: current.subject });
-                    }}
-                  >
-                    Trocar matéria…
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 
@@ -706,9 +709,6 @@ function App() {
         </p>
       )}
       <fieldset className="workspace" data-view={view} disabled={busy} aria-label="Área de estudo">
-        {view === 'plan' && dateHeader}
-        {view === 'plan' && timer}
-
         <div className="journal">
           {view === 'calendar' && (
             <Calendar
@@ -722,25 +722,37 @@ function App() {
           {view === 'tracking' && <Tracking {...periodProps} openHistory={(date) => openDate(date, 'history')} />}
           {view === 'history' && (
             <section className="history-view" aria-label="Histórico">
-              <div className="period-choice history-modes" role="group" aria-label="Consulta do histórico">
-                <button
-                  type="button"
-                  aria-pressed={historyMode === 'sessions'}
-                  onClick={() => setHistoryMode('sessions')}
-                >
-                  Sessões do dia
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={historyMode === 'exercises'}
-                  onClick={() => setHistoryMode('exercises')}
-                >
-                  Por exercício
-                </button>
-              </div>
+              <header className="period-heading">
+                {historyMode === 'sessions' ? (
+                  dateTitle
+                ) : (
+                  <h2 className="period-title" id="history-title">
+                    Histórico por exercício
+                  </h2>
+                )}
+                <div className="period-choice" role="group" aria-label="Consulta do histórico">
+                  <button
+                    type="button"
+                    aria-pressed={historyMode === 'sessions'}
+                    onClick={() => setHistoryMode('sessions')}
+                  >
+                    Sessões do dia
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={historyMode === 'exercises'}
+                    onClick={() => setHistoryMode('exercises')}
+                  >
+                    Por exercício
+                  </button>
+                </div>
+              </header>
               {historyMode === 'sessions' ? (
                 <>
-                  {dateHeader}
+                  <div className="history-day">
+                    {dateControls}
+                    {daySummary}
+                  </div>
                   {goals.length > 0 && (
                     <details className="surface history-goals">
                       <summary>
@@ -789,38 +801,48 @@ function App() {
 
           {view === 'plan' && (
             <section aria-labelledby="day-title">
+              <header className="period-heading">
+                {dateTitle}
+                {dateControls}
+              </header>
               <div className="study-desk">
-                <StudySubjects
-                  subjects={data.subjects}
-                  goals={goals}
-                  timeBySubject={timeBySubject}
-                  day={selected}
-                  today={today}
-                  sessionOpen={!!current}
-                  add={() => openEditor({ kind: 'subject', day: selected })}
-                  editGoal={(subject) => {
-                    const hasOverride = data.goals.some((goal) => goal.day === selected && goal.subject === subject.id);
-                    const { monthOverride } = scheduledGoalWeek(data, selected, subject.id);
-                    const scope =
-                      hasOverride || selected < today
-                        ? 'day'
-                        : monthOverride
-                          ? 'month'
-                          : selected === today
-                            ? 'week'
-                            : 'day';
-                    openEditor({
-                      kind: 'goal',
-                      subject,
-                      day: selected,
-                      scope,
-                    });
-                  }}
-                  start={(id, opener) => void requestStart(id, opener)}
-                  move={(id, before) => act({ type: 'move_subject', id, before })}
-                />
-                <div className="desk-lists">
-                  <section className="surface" aria-labelledby="desk-exercises">
+                <div className="surface study-summary">{daySummary}</div>
+                <div className="surface study-panel">
+                  {timer}
+                  <StudySubjects
+                    subjects={data.subjects}
+                    goals={goals}
+                    timeBySubject={timeBySubject}
+                    day={selected}
+                    today={today}
+                    sessionOpen={!!current}
+                    add={() => openEditor({ kind: 'subject', day: selected })}
+                    editGoal={(subject) => {
+                      const hasOverride = data.goals.some(
+                        (goal) => goal.day === selected && goal.subject === subject.id,
+                      );
+                      const { monthOverride } = scheduledGoalWeek(data, selected, subject.id);
+                      const scope =
+                        hasOverride || selected < today
+                          ? 'day'
+                          : monthOverride
+                            ? 'month'
+                            : selected === today
+                              ? 'week'
+                              : 'day';
+                      openEditor({
+                        kind: 'goal',
+                        subject,
+                        day: selected,
+                        scope,
+                      });
+                    }}
+                    start={(id, opener) => void requestStart(id, opener)}
+                    move={(id, before) => act({ type: 'move_subject', id, before })}
+                  />
+                </div>
+                <div className="surface desk-lists">
+                  <section className="desk-list" aria-labelledby="desk-exercises">
                     <div className="between surface-head">
                       <h3 id="desk-exercises" ref={exerciseHeading} tabIndex={-1}>
                         Exercícios
@@ -838,7 +860,7 @@ function App() {
                           )}
                           <button
                             type="button"
-                            className="text-action"
+                            className="text-action add-action"
                             onClick={() => openEditor({ kind: 'exercise', day: selected })}
                           >
                             Novo exercício
@@ -853,7 +875,7 @@ function App() {
                           : 'Adicione uma matéria para criar exercícios.'}
                       </p>
                     )}
-                    <PlannedGroups
+                    <PlannedItems
                       items={dayExercises}
                       render={(exercise) => {
                         const time = timeByExercise.get(exercise.id) ?? 0;
@@ -922,21 +944,21 @@ function App() {
                       }}
                     />
                   </section>
-                  <section className="surface" aria-labelledby="desk-tasks">
+                  <section className="desk-list" aria-labelledby="desk-tasks">
                     <div className="between surface-head">
                       <h3 id="desk-tasks" ref={taskHeading} tabIndex={-1}>
                         Afazeres
                       </h3>
                       <button
                         type="button"
-                        className="text-action"
+                        className="text-action add-action"
                         onClick={() => openEditor({ kind: 'task', day: selected })}
                       >
                         Novo afazer
                       </button>
                     </div>
                     {!tasks.length && <p className="muted">Nenhum afazer planejado.</p>}
-                    <PlannedGroups
+                    <PlannedItems
                       items={tasks}
                       render={(task) => (
                         <div className="planned-item" key={task.id}>
