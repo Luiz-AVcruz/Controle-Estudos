@@ -66,7 +66,7 @@ export function Settings({
             <div>
               <strong>Backup do estudo</strong>
               <p className="muted">
-                Arquivos salvos em <code>~/Misc/Backups/Horas/</code>.
+                Inclui sessões, revisões e áudios. Arquivos salvos em <code>~/Misc/Backups/Horas/</code>.
               </p>
             </div>
             <button type="button" onClick={backup}>

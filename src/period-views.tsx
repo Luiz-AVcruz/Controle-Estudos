@@ -98,9 +98,13 @@ export function Calendar({
   live,
   destination,
   openDay,
+  reviewDays,
+  openReview,
 }: PeriodViewProps & {
   destination: 'plan' | 'history';
   openDay: (day: Day) => void;
+  reviewDays: readonly Day[];
+  openReview: (day: Day, opener: HTMLButtonElement) => void;
 }) {
   const [month, setMonth] = useState(() => startOfMonth(selected));
   const [focused, setFocused] = useState(selected);
@@ -111,6 +115,7 @@ export function Calendar({
   const weeks = calendarWeeks(month);
   const range = { start: weeks[0][0], end: shift(weeks[weeks.length - 1][6], 1) };
   const { timeByDay, plannedDays } = calendarActivity(data, range, live);
+  const reviewed = new Set(reviewDays);
 
   useLayoutEffect(() => {
     title.current?.focus({ preventScroll: true });
@@ -210,12 +215,14 @@ export function Calendar({
                 {week.map((day, column) => {
                   const seconds = timeByDay.get(day) ?? 0;
                   const planned = plannedDays.has(day);
+                  const hasReview = reviewed.has(day);
                   const current = day === today;
                   const unavailable = day < MIN_DAY || day > MAX_DAY;
                   const description = [
                     `${fullWeekdays[column]}, ${dayLabel(day)}`,
                     seconds > 0 ? `Tempo estudado ${duration(seconds)}` : '',
                     planned ? 'Atividade planejada' : '',
+                    hasReview ? 'Revisão do dia salva' : '',
                   ]
                     .filter(Boolean)
                     .join('. ');
@@ -241,7 +248,12 @@ export function Calendar({
                         <span className="calendar-date" aria-hidden="true">
                           {dayNumber(day)}
                         </span>
-                        {planned && <span className="plan-mark" aria-hidden="true" />}
+                        {(planned || hasReview) && (
+                          <span className="calendar-marks" aria-hidden="true">
+                            {planned && <span className="plan-mark" />}
+                            {hasReview && <span className="review-mark" />}
+                          </span>
+                        )}
                         {seconds > 0 && (
                           <span className="calendar-duration" aria-hidden="true">
                             {compactTime(seconds)}
@@ -259,6 +271,11 @@ export function Calendar({
           <span>
             <span className="plan-mark" aria-hidden="true" /> Atividade planejada
           </span>
+          {reviewDays.length > 0 && (
+            <span>
+              <span className="review-mark" aria-hidden="true" /> Revisão do dia
+            </span>
+          )}
           <span>Durações indicam tempo estudado</span>
         </p>
         <form className="calendar-jump" onSubmit={jumpToDate}>
@@ -284,6 +301,8 @@ export function Calendar({
           live={live}
           open={() => openDay(previewDay)}
           openLabel={destination === 'plan' ? 'Abrir Estudo neste dia' : 'Abrir histórico do dia'}
+          hasReview={reviewed.has(previewDay)}
+          openReview={(opener) => openReview(previewDay, opener)}
         />
       </div>
     </div>
@@ -296,12 +315,16 @@ function CalendarPreview({
   live,
   open,
   openLabel,
+  hasReview,
+  openReview,
 }: {
   data: Data;
   day: Day;
   live: number;
   open: () => void;
   openLabel: string;
+  hasReview: boolean;
+  openReview: (opener: HTMLButtonElement) => void;
 }) {
   const { goals, exercises, tasks, studyTime, goalTime, timeBySubject } = dayStudy(data, day, live);
   const subjects = data.subjects.filter(
@@ -372,9 +395,19 @@ function CalendarPreview({
           ))}
         </ul>
       )}
-      <button type="button" className="primary preview-open" onClick={open}>
-        {openLabel}
-      </button>
+      <div className="preview-open preview-actions">
+        <button type="button" className="primary" onClick={open}>
+          {openLabel}
+        </button>
+        <button
+          type="button"
+          className="review-trigger"
+          data-reviewed={hasReview || undefined}
+          onClick={(event) => openReview(event.currentTarget)}
+        >
+          {hasReview ? 'Ver revisão' : 'Revisar dia'}
+        </button>
+      </div>
     </section>
   );
 }

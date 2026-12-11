@@ -1,15 +1,25 @@
+mod reviews;
+
+pub use reviews::{
+    review, review_audio, review_days, save_review, AudioChange, AudioFormat, Review,
+};
+
 use crate::study::{Data, Result};
-use chrono::Local;
-use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+use chrono::{Local, NaiveDate};
+use flate2::{read::MultiGzDecoder, write::GzEncoder, Compression};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::{
+    collections::BTreeSet,
     fs,
-    io::{Cursor, Read},
+    io::Read,
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 
-const LIMIT: usize = 64 * 1024 * 1024;
+#[cfg(test)]
+use std::io::Cursor;
+
+const LIMIT: usize = 512 * 1024 * 1024;
 const DB_NAME: &str = "horas.sqlite3";
 
 fn io_error(error: std::io::Error) -> String {
@@ -20,36 +30,50 @@ fn db_error(error: rusqlite::Error) -> String {
     format!("Falha no banco de dados: {error}")
 }
 
+fn validate_day(day: NaiveDate) -> Result<()> {
+    let min = NaiveDate::from_ymd_opt(1900, 1, 1).unwrap();
+    let max = NaiveDate::from_ymd_opt(9998, 12, 31).unwrap();
+    if !(min..=max).contains(&day) {
+        return Err("A data deve estar entre 1900 e 9998.".into());
+    }
+    Ok(())
+}
+
 pub fn open(path: &Path) -> Result<Data> {
     fs::create_dir_all(path.parent().unwrap()).map_err(io_error)?;
     let connection = Connection::open(path).map_err(db_error)?;
-    let version: i32 = connection
+    let mut version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(db_error)?;
     match version {
-        0 => connection
-            .execute_batch(include_str!("../migrations/001.sql"))
-            .map_err(db_error)?,
-        1 => {}
+        0 => {
+            connection
+                .execute_batch(include_str!("../migrations/001.sql"))
+                .map_err(db_error)?;
+            version = 1;
+        }
+        1 | 2 => {}
         _ => return Err("Banco inválido ou versão incompatível.".into()),
+    }
+    if version == 1 {
+        connection
+            .execute_batch(include_str!("../migrations/002.sql"))
+            .map_err(db_error)?;
     }
     drop(connection);
     read(path)
 }
 
 fn read(path: &Path) -> Result<Data> {
-    let connection =
-        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db_error)?;
-    connection
-        .execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
-        .map_err(db_error)?;
-    let quick_check: String = connection
-        .query_row("PRAGMA quick_check", [], |row| row.get(0))
-        .map_err(db_error)?;
+    inspect(path).map(|(data, _, _)| data)
+}
+
+fn inspect(path: &Path) -> Result<(Data, i32, BTreeSet<NaiveDate>)> {
+    let connection = open_readonly(path)?;
     let version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(db_error)?;
-    if quick_check != "ok" || version != 1 {
+    if !matches!(version, 1 | 2) {
         return Err("Banco inválido ou versão incompatível.".into());
     }
     let json: String = connection
@@ -59,7 +83,37 @@ fn read(path: &Path) -> Result<Data> {
         .map_err(db_error)?;
     let data: Data = serde_json::from_str(&json).map_err(|_| "Dados do Horas inválidos.")?;
     data.validate()?;
-    Ok(data)
+    let days = if version == 2 {
+        reviews::validate_reviews(&connection)?
+    } else {
+        BTreeSet::new()
+    };
+    Ok((data, version, days))
+}
+
+fn open_readonly(path: &Path) -> Result<Connection> {
+    let connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db_error)?;
+    connection
+        .execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
+        .map_err(db_error)?;
+    let quick_check: String = connection
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(db_error)?;
+    if quick_check != "ok" {
+        return Err("Banco inválido ou versão incompatível.".into());
+    }
+    Ok(connection)
+}
+
+fn require_v2(connection: &Connection) -> Result<()> {
+    let version: i32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(db_error)?;
+    if version != 2 {
+        return Err("O banco precisa ser aberto antes de acessar as revisões.".into());
+    }
+    Ok(())
 }
 
 pub fn save(path: &Path, data: &Data) -> Result<()> {
@@ -79,6 +133,7 @@ pub fn save(path: &Path, data: &Data) -> Result<()> {
 }
 
 pub fn backup(db: &Path, directory: &Path) -> Result<PathBuf> {
+    read(db)?;
     fs::create_dir_all(directory).map_err(io_error)?;
     let dest = directory.join(format!(
         "horas-{}.tar.gz",
@@ -98,59 +153,320 @@ pub fn backup(db: &Path, directory: &Path) -> Result<PathBuf> {
         .sync_all()
         .map_err(io_error)?;
     let file = temp.reopen().map_err(io_error)?;
-    decode(file)?;
+    extract_backup(file)?;
     temp.persist_noclobber(&dest)
         .map_err(|error| io_error(error.error))?;
     Ok(dest)
 }
 
-pub fn imported(bytes: Vec<u8>) -> Result<Data> {
+#[cfg(test)]
+fn imported(bytes: Vec<u8>) -> Result<Data> {
     if bytes.len() > LIMIT {
-        return Err("Backup acima do limite de 64 MiB.".into());
+        return Err("Backup acima do limite expandido de 512 MiB.".into());
     }
-    decode(Cursor::new(bytes))
+    Ok(extract_backup(Cursor::new(bytes))?.data)
 }
 
-fn decode(input: impl Read) -> Result<Data> {
-    let mut gzip = GzDecoder::new(input);
-    let mut archive = tar::Archive::new(&mut gzip);
-    let mut entries = archive.entries().map_err(io_error)?;
-    let mut entry = entries
-        .next()
-        .ok_or("O backup está vazio.")?
-        .map_err(io_error)?;
-    if entry.path().map_err(io_error)?.as_ref() != Path::new(DB_NAME)
-        || !entry.header().entry_type().is_file()
-        || entry.size() > LIMIT as u64
-        || entry.pax_extensions().map_err(io_error)?.is_some()
-    {
-        return Err("O backup deve conter apenas o banco do Horas.".into());
+pub fn restore(
+    path: &Path,
+    backups: &Path,
+    input: impl Read,
+) -> Result<(Data, BTreeSet<NaiveDate>)> {
+    let extracted = extract_backup(input)?;
+    let data = extracted.data;
+    let days = extracted.days;
+    let source_version = extracted.version;
+    let source = open_readonly(extracted.file.path())?;
+
+    open(path)?;
+    backup(path, backups)?;
+    let json = serde_json::to_string(&data).map_err(|error| error.to_string())?;
+    let mut destination = Connection::open(path).map_err(db_error)?;
+    let transaction = destination
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    let updated = transaction
+        .execute("UPDATE app_state SET data=?1 WHERE id=1", [&json])
+        .map_err(db_error)?;
+    if updated != 1 {
+        return Err("Banco inválido ou versão incompatível.".into());
     }
+    transaction
+        .execute("DELETE FROM study_reviews", [])
+        .map_err(db_error)?;
+    if source_version == 2 {
+        reviews::copy_reviews(&source, &transaction, &days)?;
+    }
+    transaction.commit().map_err(db_error)?;
+    Ok((data, days))
+}
+
+struct ExtractedBackup {
+    file: NamedTempFile,
+    data: Data,
+    days: BTreeSet<NaiveDate>,
+    version: i32,
+}
+
+fn extract_backup(input: impl Read) -> Result<ExtractedBackup> {
+    let mut gzip = MultiGzDecoder::new(input);
     let mut temp = NamedTempFile::new().map_err(io_error)?;
-    std::io::copy(&mut entry, &mut temp).map_err(io_error)?;
-    if entries.next().is_some() {
-        return Err("O backup contém arquivos extras.".into());
-    }
-    // O decoder só verifica o CRC ao alcançar o fim do gzip.
+    let entry_size = {
+        let mut archive = tar::Archive::new(&mut gzip);
+        let mut entries = archive.entries().map_err(io_error)?;
+        let mut entry = entries
+            .next()
+            .ok_or("O backup está vazio.")?
+            .map_err(io_error)?;
+        if entry.path().map_err(io_error)?.as_ref() != Path::new(DB_NAME)
+            || !entry.header().entry_type().is_file()
+            || entry.size() > LIMIT as u64
+            || entry.pax_extensions().map_err(io_error)?.is_some()
+        {
+            return Err("O backup deve conter apenas o banco do Horas.".into());
+        }
+        let entry_size = entry.size();
+        std::io::copy(&mut entry, &mut temp).map_err(io_error)?;
+        if temp.as_file().metadata().map_err(io_error)?.len() != entry_size {
+            return Err("O banco do backup está incompleto.".into());
+        }
+        if entries.next().transpose().map_err(io_error)?.is_some() {
+            return Err("O backup contém arquivos extras.".into());
+        }
+        entry_size
+    };
+
+    // Alcance o fim para que o decodificador confira o CRC do gzip.
     let mut tail = [0; 8192];
-    let mut trailing = 0;
+    let mut expanded = entry_size;
     loop {
         let len = gzip.read(&mut tail).map_err(io_error)?;
         if len == 0 {
             break;
         }
-        trailing += len;
-        if trailing > LIMIT || tail[..len].iter().any(|byte| *byte != 0) {
-            return Err("O backup contém dados extras.".into());
+        expanded = expanded.saturating_add(len as u64);
+        if expanded > LIMIT as u64 || tail[..len].iter().any(|byte| *byte != 0) {
+            return Err("O backup excede o limite ou contém dados extras.".into());
         }
     }
-    read(temp.path())
+    let (data, version, days) = inspect(temp.path())?;
+    Ok(ExtractedBackup {
+        file: temp,
+        data,
+        days,
+        version,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::study::Action;
+
+    #[test]
+    fn migrates_v1_and_keeps_legacy_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join(DB_NAME);
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch(include_str!("../migrations/001.sql"))
+            .unwrap();
+        drop(connection);
+        let mut legacy_data = Data::default();
+        legacy_data
+            .apply(
+                Action::Subject {
+                    name: "Estudo legado".into(),
+                },
+                Local::now(),
+                None,
+            )
+            .unwrap();
+        save(&db, &legacy_data).unwrap();
+
+        let data = open(&db).unwrap();
+        assert_eq!(
+            serde_json::to_value(data).unwrap(),
+            serde_json::to_value(legacy_data).unwrap()
+        );
+        assert!(review_days(&db).unwrap().is_empty());
+        let connection = Connection::open(&db).unwrap();
+        let version: i32 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+    }
+
+    #[test]
+    fn saves_text_and_audio_and_removes_only_audio() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join(DB_NAME);
+        open(&db).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let audio = b"OggS\0recording";
+        let saved = save_review(
+            &db,
+            day,
+            "Fechei os exercícios",
+            "Rever o último tópico",
+            AudioChange::Replace(audio),
+        )
+        .unwrap();
+        assert_eq!(saved.audio, Some(AudioFormat::Ogg));
+        assert_eq!(review_audio(&db, day).unwrap(), Some(audio.to_vec()));
+        assert_eq!(review_days(&db).unwrap(), BTreeSet::from([day]));
+
+        let saved = save_review(
+            &db,
+            day,
+            "Fechei os exercícios",
+            "Rever o último tópico",
+            AudioChange::Remove,
+        )
+        .unwrap();
+        assert_eq!(saved.audio, None);
+        assert_eq!(saved.note, "Fechei os exercícios");
+        assert_eq!(review_audio(&db, day).unwrap(), None);
+    }
+
+    #[test]
+    fn backup_round_trip_restores_sessions_and_reviews() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join(DB_NAME);
+        let mut data = open(&db).unwrap();
+        data.apply(
+            Action::Subject {
+                name: "Lógica d'Álgebra".into(),
+            },
+            Local::now(),
+            None,
+        )
+        .unwrap();
+        save(&db, &data).unwrap();
+        let day = Local::now().date_naive();
+        save_review(
+            &db,
+            day,
+            "Resumo",
+            "Continuar amanhã",
+            AudioChange::Replace(b"RIFF\0\0\0\0WAVEaudio"),
+        )
+        .unwrap();
+        let archive = backup(&db, &temp.path().join("backups")).unwrap();
+        let destination = temp.path().join("restored.sqlite3");
+        open(&destination).unwrap();
+        save_review(
+            &destination,
+            day,
+            "Antes da restauração",
+            "",
+            AudioChange::Keep,
+        )
+        .unwrap();
+        let file = fs::File::open(archive).unwrap();
+        let (restored, days) = restore(&destination, &temp.path().join("before"), file).unwrap();
+        assert_eq!(
+            serde_json::to_value(restored).unwrap(),
+            serde_json::to_value(data).unwrap()
+        );
+        assert_eq!(days, BTreeSet::from([day]));
+        assert_eq!(review(&destination, day).unwrap().note, "Resumo");
+        assert_eq!(
+            review_audio(&destination, day).unwrap().unwrap(),
+            b"RIFF\0\0\0\0WAVEaudio"
+        );
+        assert_eq!(fs::read_dir(temp.path().join("before")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn restores_v1_backup_without_overwriting_with_stale_reviews() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = temp.path().join("legacy.sqlite3");
+        let connection = Connection::open(&legacy).unwrap();
+        connection
+            .execute_batch(include_str!("../migrations/001.sql"))
+            .unwrap();
+        drop(connection);
+        let mut legacy_data = Data::default();
+        legacy_data
+            .apply(
+                Action::Subject {
+                    name: "Importado v1".into(),
+                },
+                Local::now(),
+                None,
+            )
+            .unwrap();
+        save(&legacy, &legacy_data).unwrap();
+        let archive = backup(&legacy, &temp.path().join("legacy-backups")).unwrap();
+
+        let destination = temp.path().join("current.sqlite3");
+        open(&destination).unwrap();
+        let day = Local::now().date_naive();
+        save_review(&destination, day, "Atual", "", AudioChange::Keep).unwrap();
+        let file = fs::File::open(archive).unwrap();
+        let (restored, days) = restore(&destination, &temp.path().join("before-v1"), file).unwrap();
+        assert_eq!(
+            serde_json::to_value(restored).unwrap(),
+            serde_json::to_value(legacy_data).unwrap()
+        );
+        assert!(days.is_empty());
+        assert!(review(&destination, day).unwrap().is_empty());
+        assert_eq!(
+            fs::read_dir(temp.path().join("before-v1")).unwrap().count(),
+            1
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_text_audio_and_dates() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join(DB_NAME);
+        open(&db).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        assert!(save_review(&db, day, &"x".repeat(8001), "", AudioChange::Keep).is_err());
+        assert!(save_review(&db, day, "", &"x".repeat(161), AudioChange::Keep).is_err());
+        assert!(save_review(&db, day, "", "", AudioChange::Replace(b"not audio")).is_err());
+        let mut oversized_audio = b"OggS".to_vec();
+        oversized_audio.resize(8 * 1024 * 1024 + 1, 0);
+        assert!(save_review(&db, day, "", "", AudioChange::Replace(&oversized_audio)).is_err());
+        assert!(save_review(
+            &db,
+            NaiveDate::from_ymd_opt(1899, 12, 31).unwrap(),
+            "",
+            "",
+            AudioChange::Keep
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_audio_in_an_imported_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join(DB_NAME);
+        open(&db).unwrap();
+        let day = Local::now().date_naive().to_string();
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute(
+                "INSERT INTO study_reviews(day,note,next_step,audio_format,audio)
+                 VALUES (?1,'Resumo','', 'ogg', ?2)",
+                rusqlite::params![day, b"not an ogg file".as_slice()],
+            )
+            .unwrap();
+        assert!(backup(&db, &temp.path().join("backups")).is_err());
+
+        let gzip = GzEncoder::new(Vec::new(), Compression::default());
+        let mut archive = tar::Builder::new(gzip);
+        archive.append_path_with_name(&db, DB_NAME).unwrap();
+        let bytes = archive.into_inner().unwrap().finish().unwrap();
+        assert!(imported(bytes.clone()).is_err());
+        let missing = temp.path().join("not-created.sqlite3");
+        let backup_dir = temp.path().join("not-created-backups");
+        assert!(restore(&missing, &backup_dir, Cursor::new(bytes)).is_err());
+        assert!(!missing.exists());
+        assert!(!backup_dir.exists());
+    }
 
     #[test]
     fn exports_and_restores_a_verified_snapshot() {

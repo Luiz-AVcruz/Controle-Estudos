@@ -272,10 +272,25 @@
   border-radius: 50%;
   background: var(--amber);
 }
-.calendar-day .plan-mark {
+.review-mark {
+  display: inline-block;
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  border: 1px solid var(--green);
+  transform: rotate(45deg);
+}
+.calendar-marks {
   position: absolute;
-  top: 0.83rem;
-  right: 0.6rem;
+  display: flex;
+  align-items: center;
+  gap: 0.27rem;
+  inset-block-start: 0.83rem;
+  inset-inline-end: 0.6rem;
+}
+.preview-actions {
+  display: grid;
+  gap: 0.4rem;
 }
 .calendar-key {
   display: flex;
@@ -286,7 +301,7 @@
   color: var(--muted);
   font-size: 0.87rem;
 }
-.calendar-key > span:first-child {
+.calendar-key > span {
   display: flex;
   align-items: center;
   gap: 0.4rem;
@@ -467,8 +482,11 @@
   .calendar-duration {
     font-size: 0.76rem;
   }
-  .calendar-day .plan-mark {
-    right: 0.32rem;
+  .calendar-marks {
+    flex-direction: column;
+    gap: 0.26rem;
+    inset-block-start: 0.63rem;
+    inset-inline-end: 0.25rem;
   }
 
   .report-totals {

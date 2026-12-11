@@ -1,17 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod preferences;
+mod review_commands;
 mod storage;
 mod study;
 
+use chrono::NaiveDate;
 use preferences::PreferencesState;
-use std::{path::PathBuf, sync::Mutex, time::Instant};
+use review_commands::ReviewEditor;
+use std::{collections::BTreeSet, fs::File, path::PathBuf, sync::Mutex, time::Instant};
 use study::{Action, Data, Result};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Emitter, Manager, State, WindowEvent,
+    webview::{PermissionKind, PermissionResponse},
+    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const TRAY_ID: &str = "horas";
 
@@ -22,6 +27,7 @@ struct Store {
     backups: PathBuf,
     data: Data,
     running: Option<Instant>,
+    review_days: BTreeSet<NaiveDate>,
 }
 
 #[derive(serde::Serialize)]
@@ -30,6 +36,7 @@ struct Snapshot {
     interrupted: bool,
     elapsed: u64,
     today: String,
+    review_days: BTreeSet<NaiveDate>,
 }
 
 impl Store {
@@ -51,6 +58,7 @@ impl Store {
                 && self.running.is_none(),
             elapsed: self.running.map_or(0, |start| start.elapsed().as_secs()),
             today: chrono::Local::now().date_naive().to_string(),
+            review_days: self.review_days.clone(),
         }
     }
 
@@ -152,23 +160,61 @@ fn backup(app: State<App>) -> Result<String> {
 }
 
 #[tauri::command]
-fn restore(app: State<App>, request: tauri::ipc::Request<'_>) -> Result<Snapshot> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Selecione um arquivo de backup.".into());
-    };
-    let mut store = app.0.lock().map_err(|_| "Estado indisponível.")?;
-    if store.running.is_some() {
-        return Err("Pause a sessão antes de restaurar.".into());
-    }
-    let data = storage::imported(bytes.clone())?;
-    storage::backup(&store.path, &store.backups)?;
-    storage::save(&store.path, &data)?;
-    store.data = data;
-    Ok(store.snapshot())
+async fn restore(window: WebviewWindow) -> Result<Option<Snapshot>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut picker = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Selecionar backup do Horas")
+            .add_filter("Backup do Horas", &["tar.gz", "gz"]);
+        if let Ok(home) = window.path().home_dir() {
+            let directory = home.join("Misc/Backups/Horas");
+            if directory.is_dir() {
+                picker = picker.set_directory(directory);
+            }
+        }
+        let Some(path) = picker.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let path = path.into_path().map_err(|error| error.to_string())?;
+        let confirm = window
+            .dialog()
+            .message(format!(
+                "Restaurar {}? O Horas fará um backup dos dados atuais antes de substituí-los.",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ))
+            .title("Restaurar backup")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Restaurar".into(),
+                "Cancelar".into(),
+            ))
+            .parent(&window)
+            .blocking_show();
+        if !confirm {
+            return Ok(None);
+        }
+        let app = window.state::<App>();
+        let mut store = app.0.lock().map_err(|_| "Estado indisponível.")?;
+        if store.running.is_some() {
+            return Err("Pause a sessão antes de restaurar.".into());
+        }
+        let file = File::open(path)
+            .map_err(|error| format!("Não foi possível abrir o backup. {error}"))?;
+        let (data, review_days) = storage::restore(&store.path, &store.backups, file)?;
+        store.data = data;
+        store.review_days = review_days;
+        Ok(Some(store.snapshot()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn main() {
     tauri::Builder::default()
+        .manage(ReviewEditor::default())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main(app)
         }))
@@ -181,11 +227,13 @@ fn main() {
             let path = app.path().app_data_dir()?.join("horas.sqlite3");
             let backups = app.path().home_dir()?.join("Misc/Backups/Horas");
             let data = storage::open(&path)?;
+            let review_days = storage::review_days(&path)?;
             app.manage(App(Mutex::new(Store {
                 path,
                 data,
                 backups,
                 running: None,
+                review_days,
             })));
             let config = app.path().app_config_dir()?.join("preferencias.json");
             let prefs = PreferencesState::open(config);
@@ -198,9 +246,28 @@ fn main() {
             preferences::schedule(app.handle().clone());
             Ok(())
         })
+        .on_permission_request(|webview, kind| match kind {
+            PermissionKind::Microphone
+                if webview.label() == "main" && webview.state::<ReviewEditor>().is_open() =>
+            {
+                if cfg!(target_os = "linux") {
+                    PermissionResponse::Allow
+                } else {
+                    PermissionResponse::Default
+                }
+            }
+            PermissionKind::Microphone
+            | PermissionKind::Camera
+            | PermissionKind::DisplayCapture => PermissionResponse::Deny,
+            _ => PermissionResponse::Default,
+        })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "horas-open" => show_main(app),
             "horas-quit" => {
+                if review_commands::request_dismiss(app) {
+                    show_main(app);
+                    return;
+                }
                 let state = app.state::<App>();
                 let result = state
                     .0
@@ -219,6 +286,10 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if review_commands::request_dismiss(window.app_handle()) {
+                    api.prevent_close();
+                    return;
+                }
                 if window.state::<PreferencesState>().tray_enabled()
                     && (window.app_handle().tray_by_id(TRAY_ID).is_some()
                         || create_tray(window.app_handle()).is_ok())
@@ -245,6 +316,11 @@ fn main() {
             apply,
             backup,
             restore,
+            review_commands::open_review,
+            review_commands::close_review,
+            review_commands::load_review_audio,
+            review_commands::save_review,
+            review_commands::export_review,
             preferences::preferences,
             preferences::save_preferences,
             preferences::test_notification

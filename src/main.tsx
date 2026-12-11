@@ -7,9 +7,12 @@ import type { Theme } from './settings';
 import { Calendar, Tracking } from './period-views';
 import { HistoryExercises, HistorySessions } from './history';
 import type { HistoryEditor } from './history';
+import { DayReviewDialog } from './day-review';
+import type { DayReview } from './review-export';
 import {
   MAX_DAY,
   MIN_DAY,
+  clampDay,
   dayLabel,
   dayStudy,
   duration,
@@ -27,14 +30,15 @@ const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url
 type View = 'plan' | 'calendar' | 'history' | 'tracking' | 'settings';
 type Editor =
   | { kind: 'goal'; subject: Subject; minutes: number; day: Day }
-  | { kind: 'subject' | 'exercise' | 'reuse' | 'task'; day: Day }
+  | { kind: 'subject' | 'exercise' | 'reuse'; day: Day }
+  | { kind: 'task'; day: Day; fromReview?: string }
   | { kind: 'delete_task' | 'delete_exercise'; day: Day; id: number; title: string }
   | { kind: 'rename_exercise' | 'rename_task' | 'move_exercise' | 'move_task'; id: number; day: Day; title: string }
   | { kind: 'start'; subject: number }
   | { kind: 'switch_subject'; subject: number }
   | { kind: 'finish_note'; session: Session; nextSubject?: number }
   | HistoryEditor;
-type Snapshot = { data: Data; interrupted: boolean; elapsed: number; today: Day };
+type Snapshot = { data: Data; interrupted: boolean; elapsed: number; today: Day; review_days: Day[] };
 type Action =
   | { type: 'subject'; name: string }
   | { type: 'goal'; day: Day; subject: number; minutes: number }
@@ -120,13 +124,13 @@ function App() {
   });
   const [debug, setDebug] = useState(() => readPreference('horas.debug') === 'true');
   const [editor, setEditor] = useState<Editor>();
+  const [review, setReview] = useState<{ day: Day; initial: DayReview; opener: HTMLButtonElement }>();
   const [alreadyStudying, setAlreadyStudying] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const at = useRef(0);
   const locked = useRef(false);
-  const file = useRef<HTMLInputElement>(null);
   const dayHeading = useRef<HTMLHeadingElement>(null);
   const timerHeading = useRef<HTMLHeadingElement>(null);
   const exerciseHeading = useRef<HTMLHeadingElement>(null);
@@ -237,6 +241,24 @@ function App() {
   }
 
   const act = (action: Action) => run(async () => receive(await tauri!.core.invoke<Snapshot>('apply', { action })));
+
+  function openReview(day: Day, opener: HTMLButtonElement) {
+    void run(async () => {
+      const initial = await tauri!.core.invoke<DayReview>('open_review', { day });
+      setReview({ day, initial, opener });
+    });
+  }
+
+  function updateReviewDay(day: Day, hasReview: boolean) {
+    setSnapshot((current) => {
+      if (!current) return current;
+      const days = new Set(current.review_days);
+      if (hasReview) days.add(day);
+      else days.delete(day);
+      return { ...current, review_days: [...days].sort() };
+    });
+  }
+
   if (!snapshot)
     return (
       <main className="shell">
@@ -246,6 +268,7 @@ function App() {
     );
 
   const { data, interrupted } = snapshot;
+  const reviewDays = snapshot.review_days;
   const today = localToday();
   const selected = day ?? today;
   const active = data.active;
@@ -345,9 +368,15 @@ function App() {
       case 'reuse':
         action = { type: 'plan_exercise', day: editor.day, id: Number(get(form, 'id')) };
         break;
-      case 'task':
-        action = { type: 'task', day: editor.day, title };
+      case 'task': {
+        const taskDay = editor.fromReview === undefined ? editor.day : parseDayLabel(get(form, 'destination'));
+        if (!taskDay) {
+          setError('Informe uma data válida no formato DD/MM/AAAA.');
+          return false;
+        }
+        action = { type: 'task', day: taskDay, title };
         break;
+      }
       case 'delete_task':
         action = { type: 'delete_task', id: editor.id };
         break;
@@ -400,6 +429,9 @@ function App() {
     if (editor.kind === 'delete_session') sessionsHeading.current?.focus();
     if (editor.kind === 'delete_exercise' || editor.kind === 'move_exercise') exerciseHeading.current?.focus();
     if (editor.kind === 'delete_task' || editor.kind === 'move_task') taskHeading.current?.focus();
+    if (action.type === 'task' && editor.kind === 'task' && editor.fromReview !== undefined) {
+      setNotice(`Afazer adicionado a ${dayLabel(action.day)}.`);
+    }
     return true;
   }
 
@@ -444,22 +476,32 @@ function App() {
             Hoje
           </button>
         </div>
-        <dl className="overview">
-          <div>
-            <dt>Estudado</dt>
-            <dd className="figures">{duration(studyTime)}</dd>
-          </div>
-          <div>
-            <dt>Meta do dia</dt>
-            <dd className={goals.length ? 'figures' : 'muted'}>{goals.length ? duration(goalTime) : 'Sem meta'}</dd>
-          </div>
-          {goals.length > 0 && (
+        <div className="day-summary">
+          <dl className="overview">
             <div>
-              <dt>Falta nas metas</dt>
-              <dd className="figures">{duration(remaining)}</dd>
+              <dt>Estudado</dt>
+              <dd className="figures">{duration(studyTime)}</dd>
             </div>
-          )}
-        </dl>
+            <div>
+              <dt>Meta do dia</dt>
+              <dd className={goals.length ? 'figures' : 'muted'}>{goals.length ? duration(goalTime) : 'Sem meta'}</dd>
+            </div>
+            {goals.length > 0 && (
+              <div>
+                <dt>Falta nas metas</dt>
+                <dd className="figures">{duration(remaining)}</dd>
+              </div>
+            )}
+          </dl>
+          <button
+            type="button"
+            className="review-trigger"
+            data-reviewed={reviewDays.includes(selected) || undefined}
+            onClick={(event) => openReview(selected, event.currentTarget)}
+          >
+            {reviewDays.includes(selected) ? 'Ver revisão' : 'Revisar dia'}
+          </button>
+        </div>
       </div>
     </header>
   );
@@ -627,6 +669,8 @@ function App() {
               {...periodProps}
               destination={calendarDestination}
               openDay={(date) => openDate(date, calendarDestination)}
+              reviewDays={reviewDays}
+              openReview={openReview}
             />
           )}
           {view === 'tracking' && <Tracking {...periodProps} openHistory={(date) => openDate(date, 'history')} />}
@@ -879,31 +923,37 @@ function App() {
               backup={() =>
                 void run(async () => setNotice(`Backup salvo em ${await tauri!.core.invoke<string>('backup')}`))
               }
-              restore={() => file.current?.click()}
+              restore={() =>
+                void run(async () => {
+                  const value = await tauri!.core.invoke<Snapshot | null>('restore');
+                  if (value) {
+                    receive(value);
+                    setNotice('Backup restaurado.');
+                  }
+                })
+              }
             />
           )}
         </div>
       </fieldset>
-      <input
-        type="file"
-        accept=".tar.gz"
-        hidden
-        ref={file}
-        onChange={(event) => {
-          const archive = event.target.files?.[0];
-          event.target.value = '';
-          if (
-            !archive ||
-            !window.confirm('Restaurar este arquivo? Será criado um backup dos dados atuais antes da substituição.')
-          )
-            return;
-          void run(async () => {
-            if (archive.size > 64 * 1024 * 1024) throw new Error('Backup acima do limite de 64 MiB.');
-            receive(await tauri!.core.invoke<Snapshot>('restore', await archive.arrayBuffer()));
-            setNotice('Backup restaurado.');
-          });
-        }}
-      />
+      {review && (
+        <DayReviewDialog
+          day={review.day}
+          data={data}
+          initial={review.initial}
+          onSaved={(hasReview) => updateReviewDay(review.day, hasReview)}
+          onClose={() => {
+            setReview(undefined);
+            review.opener.focus();
+          }}
+          onPlan={(title) => {
+            setReview(undefined);
+            review.opener.focus();
+            const next = clampDay(shift(review.day, 1));
+            openEditor({ kind: 'task', day: next < today ? today : next, fromReview: title });
+          }}
+        />
+      )}
       <dialog
         ref={dialog}
         className="desk-editor"
@@ -1061,6 +1111,23 @@ function App() {
                     <input type="number" name="minutes" min="0" max="1440" defaultValue={editor.minutes} required />
                   </label>
                   <p className="muted">Use 0 para retirar a meta.</p>
+                </>
+              ) : editor.kind === 'task' && editor.fromReview !== undefined ? (
+                <>
+                  <label>
+                    Nome
+                    <input name="title" maxLength={160} defaultValue={editor.fromReview} required />
+                  </label>
+                  <label>
+                    Data
+                    <input
+                      name="destination"
+                      defaultValue={dayLabel(editor.day)}
+                      maxLength={10}
+                      placeholder="DD/MM/AAAA"
+                      required
+                    />
+                  </label>
                 </>
               ) : editor.kind === 'reuse' ? (
                 <label>

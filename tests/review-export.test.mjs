@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { reviewMarkdown } from '../src/review-export.ts';
+
+const empty = { subjects: [], goals: [], exercises: [], planned: [], tasks: [], sessions: [], active: null };
+
+test('exports a daily review with persisted subject time, goals, sessions, exercises, tasks and notes', () => {
+  const day = '2025-05-07';
+  const data = {
+    ...empty,
+    subjects: [
+      { id: 1, name: 'Matemática' },
+      { id: 2, name: 'Programação' },
+    ],
+    goals: [{ day, subject: 1, minutes: 30 }],
+    exercises: [
+      { id: 10, subject: 1, title: 'Equações', done: '2025-05-06' },
+      { id: 11, subject: 1, title: 'Frações', done: null },
+      { id: 12, subject: 2, title: 'Outro exercício', done: null },
+    ],
+    planned: [{ day, exercise: 11 }],
+    tasks: [
+      { id: 1, day, title: 'Rever caderno', done: true },
+      { id: 2, day, title: 'Resolver dúvidas', done: false },
+      { id: 3, day: '2025-05-08', title: 'Amanhã', done: false },
+    ],
+    sessions: [
+      {
+        id: 1,
+        day,
+        subject: 1,
+        attempts: [
+          { exercise: 10, seconds: 120 },
+          { exercise: 11, seconds: 30 },
+        ],
+        other: 60,
+        note: 'Revisar a regra antes da próxima lista.',
+      },
+      { id: 2, day: '2025-05-06', subject: 2, attempts: [], other: 3600, note: 'Outro dia' },
+    ],
+    active: { session: 1, attempt: 0, started: 1 },
+  };
+
+  const markdown = reviewMarkdown(data, day, {
+    note: 'Hoje entendi melhor as equações.\n\nAinda falta rever as raízes.',
+    next_step: 'Refazer as questões difíceis.',
+    audio: 'm4a',
+  });
+
+  assert.match(markdown, /^# Revisão de estudo — 2025-05-07/m);
+  assert.match(markdown, new RegExp(`\\*\\*Tempo estudado:\\*\\* 3\\u00a0min 30\\u00a0s`));
+  assert.match(
+    markdown,
+    new RegExp(`Matemática.*3\\u00a0min 30\\u00a0s.*Meta de 30\\u00a0min.*faltam 26\\u00a0min 30\\u00a0s`),
+  );
+  assert.ok(markdown.includes('Anotação: Revisar a regra antes da próxima lista.'));
+  assert.match(markdown, new RegExp(`Equações.*Concluído em 2025-05-06.*estudado por 2\\u00a0min`));
+  assert.match(markdown, new RegExp(`Frações.*Pendente.*estudado por 30\\u00a0s`));
+  assert.match(markdown, /Rever caderno.*Concluído/);
+  assert.match(markdown, /Resolver dúvidas.*Pendente/);
+  assert.ok(markdown.includes('Hoje entendi melhor as equações.\n\nAinda falta rever as raízes.'));
+  assert.ok(markdown.includes('Refazer as questões difíceis.'));
+  assert.match(markdown, /\[Áudio da revisão\]\(\.\/horas-2025-05-07\.m4a\)/);
+  assert.doesNotMatch(markdown, /Outro dia|Amanhã/);
+});
+
+test('omits empty sections and escapes user text so it stays literal Markdown text', () => {
+  const data = {
+    ...empty,
+    subjects: [{ id: 1, name: '<script>alert(1)</script> # *matéria*' }],
+    goals: [{ day: '2025-01-01', subject: 1, minutes: 15 }],
+    tasks: [{ id: 1, day: '2025-01-01', title: 'linha 1\n# título injetado <img src=x>', done: false }],
+  };
+
+  const markdown = reviewMarkdown(data, '2025-01-01', { note: '', next_step: '  ', audio: null });
+
+  assert.ok(markdown.includes('&lt;script&gt;alert(1)&lt;/script&gt; # \\*matéria\\*'));
+  assert.ok(markdown.includes('linha 1 ↵ # título injetado &lt;img src=x&gt;'));
+  assert.doesNotMatch(markdown, /<script|<img|^## (Sessões|Exercícios|Anotações|Próximo passo|Áudio)/m);
+  assert.doesNotMatch(markdown, /\[Áudio da revisão\]/);
+});
+
+test('rejects invalid dates before using them in a heading or audio link', () => {
+  assert.throws(() => reviewMarkdown(empty, '2025-02-30', { note: '', next_step: '', audio: 'mp3' }), {
+    name: 'RangeError',
+  });
+});
