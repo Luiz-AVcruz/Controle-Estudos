@@ -2,9 +2,15 @@ import { Preferences } from './preferences';
 import { duration } from './study';
 import './preferences.css';
 
-export type Theme = 'light' | 'dark' | 'system';
+const themes = {
+  light: 'Claro',
+  'light-paper': 'Claro · Papel',
+  dark: 'Escuro',
+  'dark-moss': 'Escuro · Musgo',
+  system: 'Seguir o sistema',
+};
 
-const themes = { light: 'Claro', dark: 'Escuro', system: 'Seguir o sistema' } satisfies Record<Theme, string>;
+type Theme = keyof typeof themes;
 
 export function readPreference(key: string) {
   try {
@@ -12,6 +18,11 @@ export function readPreference(key: string) {
   } catch {
     return null;
   }
+}
+
+export function readTheme(): Theme {
+  const stored = readPreference('horas.theme');
+  return stored && Object.hasOwn(themes, stored) ? (stored as Theme) : 'light';
 }
 
 export function Settings({

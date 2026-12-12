@@ -2,8 +2,7 @@ import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ItemActions, PlannedItems } from './planned-items';
-import { Settings, readPreference } from './settings';
-import type { Theme } from './settings';
+import { Settings, readPreference, readTheme } from './settings';
 import { Calendar, Tracking } from './period-views';
 import { HistoryExercises, HistorySessions } from './history';
 import type { HistoryEditor } from './history';
@@ -32,6 +31,7 @@ import {
 } from './study';
 import type { Data, Day, Session, Subject } from './study';
 import './style.css';
+import './themes.css';
 
 const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url).href;
 
@@ -132,10 +132,7 @@ function App() {
   const [calendarDestination, setCalendarDestination] = useState<'plan' | 'history'>('plan');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [theme, setTheme] = useState<Theme>(() => {
-    const stored = readPreference('horas.theme');
-    return stored === 'dark' || stored === 'system' ? stored : 'light';
-  });
+  const [theme, setTheme] = useState(readTheme);
   const [debug, setDebug] = useState(() => readPreference('horas.debug') === 'true');
   const [highlightShiftedStudy, setHighlightShiftedStudy] = useState(
     () => readPreference('horas.highlight-shifted-study') !== 'false',

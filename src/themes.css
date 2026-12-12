@@ -1,0 +1,69 @@
+[data-theme='light-paper'] {
+  --page: #eee8da;
+  --panel: #fbf8ef;
+  --summary-paper: #f3ede1;
+  --input: #fffdf6;
+  --rule: #cec4b3;
+  --edge: #797b69;
+  --timer-paper: #e1e9d8;
+  --timer-rule: #75856d;
+  --timer-edge: #afbd9f;
+  --hover: #ebe5d8;
+  --calendar-sheet: var(--panel);
+  --calendar-weekend: #f1ebde;
+  --calendar-selected: #dce7d3;
+  --calendar-hover: #eee7d7;
+  --calendar-selected-hover: #d1dfc7;
+  --panel-shadow: 0 1px 2px #40321a16, 0 4px 10px #40321a0a;
+}
+
+[data-theme='dark-moss'] {
+  color-scheme: dark;
+  --page: #1e2521;
+  --panel: #2a342e;
+  --summary-paper: #303d34;
+  --input: #354139;
+  --ink: #f0ecdf;
+  --muted: #c1c7b8;
+  --rule: #4c5c50;
+  --edge: #96a38f;
+  --green: #bad0af;
+  --green-hover: #d0e1c5;
+  --on-green: #1b2822;
+  --timer-paper: #37493d;
+  --timer-rule: #8d9f85;
+  --timer-edge: #536957;
+  --amber: #e8c58d;
+  --hover: #3c4a40;
+  --calendar-sheet: #2e3932;
+  --calendar-weekend: #27312b;
+  --calendar-selected: #3a4b3f;
+  --calendar-hover: #354439;
+  --calendar-selected-hover: #415446;
+  --error-edge: #d39683;
+  --error-paper: #48332d;
+  --error-ink: #f4c7b7;
+  --panel-shadow: 0 1px 3px #10171352, 0 5px 14px #10171332;
+}
+
+:is([data-theme='light-paper'], [data-theme='dark-moss']) :is(.surface, .calendar-preview, .history-ledger) {
+  background-color: var(--panel);
+}
+
+:is([data-theme='light-paper'], [data-theme='dark-moss'])
+  :is(.surface:not(.study-summary, .history-detail), .calendar-preview, .history-ledger, .desk-editor) {
+  box-shadow: var(--panel-shadow);
+}
+
+:is([data-theme='light-paper'], [data-theme='dark-moss']) .study-summary {
+  background-color: var(--summary-paper);
+}
+
+:is([data-theme='light-paper'], [data-theme='dark-moss'])
+  input[type='checkbox']:not([role='switch'], :checked, :focus-visible) {
+  outline: 1px solid var(--edge);
+}
+
+:is([data-theme='light-paper'], [data-theme='dark-moss']) input[type='checkbox']:not([role='switch']):focus-visible {
+  outline-offset: 2px;
+}
