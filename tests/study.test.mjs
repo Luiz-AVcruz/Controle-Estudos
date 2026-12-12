@@ -4,6 +4,7 @@ import {
   calendarActivity,
   calendarWeeks,
   dailyGoal,
+  dailyGoalLabel,
   dailyGoalStatus,
   defaultDailyGoal,
   dayStudy,
@@ -14,6 +15,8 @@ import {
   sessionBreakdown,
   sessionTime,
   shiftMonth,
+  studyDayAction,
+  studyDateNote,
   studyReport,
   subjectStudy,
 } from '../src/study.ts';
@@ -146,14 +149,51 @@ test('daily goals inherit the latest default and allow a zero-minute override', 
   assert.equal(dayStudy(empty, '2025-01-14', 0).dailyTarget, 0);
 });
 
-test('daily goal status stays pending until a day ends and future days are always pending', () => {
+test('daily goals can be met early and only fail after the day ends', () => {
   const today = '2025-02-10';
   assert.equal(dailyGoalStatus(3600, 3600, '2025-02-09', today), 'met');
   assert.equal(dailyGoalStatus(3600, 3599, '2025-02-09', today), 'missed');
   assert.equal(dailyGoalStatus(3600, 3600, today, today), 'met');
   assert.equal(dailyGoalStatus(3600, 3599, today, today), 'pending');
-  assert.equal(dailyGoalStatus(3600, 7200, '2025-02-11', today), 'pending');
+  assert.equal(dailyGoalStatus(3600, 7200, '2025-02-11', today), 'met');
+  assert.equal(dailyGoalStatus(3600, 3599, '2025-02-11', today), 'pending');
+  assert.equal(dailyGoalLabel(3600, 0, '2025-02-11', today), 'Planejada');
   assert.equal(dailyGoalStatus(0, 0, today, today), null);
+});
+
+test('compensated and advanced sessions count only on their credited dates', () => {
+  const studiedOn = '2025-02-12';
+  const past = '2025-02-11';
+  const future = '2025-02-13';
+  const data = {
+    ...empty,
+    subjects: [{ id: 1, name: 'Música' }],
+    exercises: [{ id: 2, subject: 1, title: 'Escalas', done: null }],
+    sessions: [
+      { id: 3, day: past, studied_on: studiedOn, subject: 1, attempts: [], other: 120 },
+      { id: 4, day: future, studied_on: studiedOn, subject: 1, attempts: [{ exercise: 2, seconds: 30 }], other: 60 },
+      { id: 5, day: studiedOn, subject: 1, attempts: [], other: 45 },
+    ],
+    active: { session: 4, attempt: 0 },
+  };
+  const range = periodRange(studiedOn, 'week');
+  const expected = [
+    [past, 120],
+    [future, 105],
+    [studiedOn, 45],
+  ];
+  const reports = studyReport(data, range, 15);
+  assert.equal(reports.studied, 270);
+  assert.deepEqual([...reports.timeByDay], expected);
+  assert.deepEqual([...calendarActivity(data, range, 15).timeByDay], expected);
+  assert.equal(dayStudy(data, future, 15).timeByExercise.get(2), 45);
+  assert.equal(dayStudy(data, studiedOn, 15).studyTime, 45);
+  const detail = subjectStudy(data, range, 1, 15);
+  assert.equal(detail.days[0][1][0].studied_on, studiedOn);
+  assert.equal(studyDayAction(past, studiedOn), 'Compensar');
+  assert.equal(studyDayAction(future, studiedOn), 'Adiantar');
+  assert.match(studyDateNote(past, studiedOn), /^Compensada/);
+  assert.match(studyDateNote(future, studiedOn), /^Adiantada/);
 });
 
 test('subject goals use the default in effect on each date unless that subject has a day override', () => {

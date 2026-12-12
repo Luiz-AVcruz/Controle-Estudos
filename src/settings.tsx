@@ -19,6 +19,8 @@ export function Settings({
   setTheme,
   dailyGoalWeek,
   editDailyGoal,
+  highlightShiftedStudy,
+  setHighlightShiftedStudy,
   debug,
   setDebug,
   running,
@@ -33,6 +35,8 @@ export function Settings({
   setTheme: (theme: Theme) => void;
   dailyGoalWeek: number[];
   editDailyGoal: () => void;
+  highlightShiftedStudy: boolean;
+  setHighlightShiftedStudy: (enabled: boolean) => void;
   debug: boolean;
   setDebug: (enabled: boolean) => void;
   running: boolean;
@@ -70,6 +74,14 @@ export function Settings({
                 Editar meta padrão
               </button>
             </div>
+            <label className="setting-row setting-option">
+              <strong>Destacar sessões adiantadas ou compensadas</strong>
+              <input
+                type="checkbox"
+                checked={highlightShiftedStudy}
+                onChange={(event) => setHighlightShiftedStudy(event.target.checked)}
+              />
+            </label>
           </section>
           <section aria-labelledby="appearance-title">
             <h3 id="appearance-title">Aparência</h3>
@@ -113,7 +125,7 @@ export function Settings({
           </section>
           <section aria-labelledby="advanced-title">
             <h3 id="advanced-title">Avançado</h3>
-            <label className="setting-row debug-option">
+            <label className="setting-row setting-option">
               <strong>Modo de depuração</strong>
               <input type="checkbox" checked={debug} onChange={(e) => setDebug(e.target.checked)} />
             </label>

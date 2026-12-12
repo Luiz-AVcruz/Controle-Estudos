@@ -23,6 +23,7 @@ import {
   shiftMonth,
   startOfMonth,
   startOfWeek,
+  studyDateNote,
   studyReport,
   subjectStudy,
   sum,
@@ -94,13 +95,14 @@ function PeriodNavigation({
   );
 }
 
-type PeriodViewProps = { data: Data; selected: Day; today: Day; live: number };
+type PeriodViewProps = { data: Data; selected: Day; today: Day; live: number; highlightShiftedStudy: boolean };
 
 export function Calendar({
   data,
   selected,
   today,
   live,
+  highlightShiftedStudy,
   destination,
   openDay,
   reviewDays,
@@ -227,7 +229,7 @@ export function Calendar({
                       : targetStatus === 'missed'
                         ? 'Meta diária não cumprida'
                         : targetStatus === 'pending'
-                          ? day > today
+                          ? day > today && !seconds
                             ? 'Meta diária planejada'
                             : 'Meta diária em andamento'
                           : '';
@@ -331,6 +333,7 @@ export function Calendar({
           day={previewDay}
           today={today}
           live={live}
+          highlightShiftedStudy={highlightShiftedStudy}
           open={() => openDay(previewDay)}
           openLabel={destination === 'plan' ? 'Abrir em Estudo' : 'Abrir no Histórico'}
           hasReview={reviewed.has(previewDay)}
@@ -346,6 +349,7 @@ function CalendarPreview({
   day,
   today,
   live,
+  highlightShiftedStudy,
   open,
   openLabel,
   hasReview,
@@ -355,12 +359,13 @@ function CalendarPreview({
   day: Day;
   today: Day;
   live: number;
+  highlightShiftedStudy: boolean;
   open: () => void;
   openLabel: string;
   hasReview: boolean;
   openReview: (opener: HTMLButtonElement) => void;
 }) {
-  const { goals, exercises, tasks, studyTime, dailyTarget, timeBySubject } = dayStudy(data, day, live);
+  const { goals, exercises, tasks, studyTime, dailyTarget, timeBySubject, sessions } = dayStudy(data, day, live);
   const subjects = data.subjects.filter(
     (subject) => timeBySubject.has(subject.id) || goals.some((goal) => goal.subject === subject.id),
   );
@@ -410,6 +415,9 @@ function CalendarPreview({
           )}
         </div>
       </dl>
+      {highlightShiftedStudy && sessions.some((session) => session.studied_on) && (
+        <p className="preview-study-note muted">Inclui estudo feito em outra data.</p>
+      )}
       {!subjects.length && !items.length && <p className="muted">Nenhum estudo ou item planejado.</p>}
       {subjects.length > 0 && (
         <ul className="preview-items" role="list" aria-label="Matérias do dia">
@@ -531,6 +539,7 @@ export function Tracking({
   selected,
   today,
   live,
+  highlightShiftedStudy,
   openHistory,
 }: PeriodViewProps & {
   openHistory: (day: Day) => void;
@@ -647,7 +656,12 @@ export function Tracking({
                 {[...sessions].reverse().map((session) => (
                   <details className="session" key={session.id}>
                     <summary className="entry-summary">
-                      <span>{session.id === data.active?.session ? 'Sessão aberta' : 'Sessão'}</span>
+                      <span>
+                        {session.id === data.active?.session ? 'Sessão aberta' : 'Sessão'}
+                        {highlightShiftedStudy && session.studied_on && (
+                          <small className="history-exercise-meta">{studyDateNote(day, session.studied_on)}</small>
+                        )}
+                      </span>
                       <strong className="figures">
                         {duration(session.other + sum(session.attempts.map((a) => a.seconds)))}
                       </strong>

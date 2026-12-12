@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import type { CSSProperties, Ref } from 'react';
-import { dayLabel, duration, sessionBreakdown, sessionTime } from './study';
+import { dayLabel, duration, sessionBreakdown, sessionTime, studyDateNote } from './study';
 import type { Data, Day, Session } from './study';
 
 export type HistoryEditor =
@@ -15,11 +15,13 @@ export function HistorySessions({
   data,
   live,
   day,
+  highlightShiftedStudy,
   sessions,
   heading,
   onEdit,
 }: HistoryProps & {
   day: Day;
+  highlightShiftedStudy: boolean;
   sessions: Session[];
   heading: Ref<HTMLHeadingElement>;
   onEdit: (editor: HistoryEditor) => void;
@@ -66,6 +68,9 @@ export function HistorySessions({
                   <span>
                     <strong>{data.subjects.find((subject) => subject.id === session.subject)?.name}</strong>
                     <small>{open ? 'Sessão aberta' : 'Encerrada'}</small>
+                    {highlightShiftedStudy && session.studied_on && (
+                      <small>{studyDateNote(session.day, session.studied_on)}</small>
+                    )}
                   </span>
                   <strong className="figures">{duration(sessionTime(session, data.active, live))}</strong>
                   <span className="history-row-arrow" aria-hidden="true" />
@@ -103,6 +108,11 @@ function SessionDetail({
         <h3 id="history-detail-title">{data.subjects.find((subject) => subject.id === session.subject)?.name}</h3>
         <strong className="figures">{duration(total)}</strong>
       </header>
+      {session.studied_on && (
+        <p className="muted">
+          Sessão feita em <time dateTime={session.studied_on}>{dayLabel(session.studied_on)}</time>
+        </p>
+      )}
       <dl className="history-breakdown">
         <div>
           <dt>Sem exercício</dt>
@@ -178,12 +188,16 @@ function SessionDetail({
   );
 }
 
-export function HistoryExercises({ data, live }: HistoryProps) {
-  const attemptsByExercise = new Map<number, { day: Day; seconds: number }[]>();
+export function HistoryExercises({
+  data,
+  live,
+  highlightShiftedStudy,
+}: HistoryProps & { highlightShiftedStudy: boolean }) {
+  const attemptsByExercise = new Map<number, { day: Day; studiedOn?: Day; seconds: number }[]>();
   for (const session of data.sessions) {
     for (const attempt of sessionBreakdown(session, data.active, live).attempts) {
       const list = attemptsByExercise.get(attempt.exercise) ?? [];
-      list.push({ day: session.day, seconds: attempt.seconds });
+      list.push({ day: session.day, studiedOn: session.studied_on, seconds: attempt.seconds });
       attemptsByExercise.set(attempt.exercise, list);
     }
   }
@@ -214,7 +228,12 @@ export function HistoryExercises({ data, live }: HistoryProps) {
               <ul className="history-attempt-log">
                 {attempts.map((attempt, i) => (
                   <li className="between" key={i}>
-                    <time dateTime={attempt.day}>{dayLabel(attempt.day)}</time>
+                    <span>
+                      <time dateTime={attempt.day}>{dayLabel(attempt.day)}</time>
+                      {highlightShiftedStudy && attempt.studiedOn && (
+                        <small className="history-exercise-meta">{studyDateNote(attempt.day, attempt.studiedOn)}</small>
+                      )}
+                    </span>
                     <strong className="figures">{duration(attempt.seconds)}</strong>
                   </li>
                 ))}

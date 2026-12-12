@@ -81,6 +81,8 @@ struct Task {
 struct Session {
     id: Id,
     day: NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    studied_on: Option<NaiveDate>,
     subject: Id,
     attempts: Vec<Attempt>,
     other: u64,
@@ -175,6 +177,7 @@ pub enum Action {
     },
     Start {
         subject: Id,
+        day: Option<NaiveDate>,
         #[serde(default)]
         initial_seconds: u64,
     },
@@ -278,12 +281,19 @@ impl Data {
             .or_else(|| scheduled_minutes(None))
     }
 
-    fn add_session(&mut self, day: NaiveDate, subject: Id, other: u64) -> Result<Id> {
+    fn add_session(
+        &mut self,
+        day: NaiveDate,
+        subject: Id,
+        other: u64,
+        studied_on: Option<NaiveDate>,
+    ) -> Result<Id> {
         self.subject(subject)?;
         let id = self.id()?;
         self.sessions.push(Session {
             id,
             day,
+            studied_on,
             subject,
             attempts: vec![],
             other,
@@ -589,6 +599,7 @@ impl Data {
             }
             Action::Start {
                 subject,
+                day,
                 initial_seconds,
             } => {
                 if initial_seconds > MAX_INITIAL_SECONDS {
@@ -597,7 +608,11 @@ impl Data {
                 if self.active.is_some() {
                     return Err("Já existe uma sessão aberta.".into());
                 }
-                let session = self.add_session(now.date_naive(), subject, initial_seconds)?;
+                let today = now.date_naive();
+                let day = day.unwrap_or(today);
+                validate_day(day)?;
+                let studied_on = (day != today).then_some(today);
+                let session = self.add_session(day, subject, initial_seconds, studied_on)?;
                 self.active = Some(Active {
                     session,
                     attempt: None,
@@ -642,12 +657,14 @@ impl Data {
                     if self.active.is_some() {
                         return Err("Finalize a sessão aberta antes de iniciar outra.".into());
                     }
-                    if subject == self.sessions[session_index].subject {
+                    let previous = &self.sessions[session_index];
+                    if subject == previous.subject {
                         return Err("Escolha uma matéria diferente para a próxima sessão.".into());
                     }
                     self.apply(
                         Action::Start {
                             subject,
+                            day: previous.studied_on.map(|_| previous.day),
                             initial_seconds: 0,
                         },
                         now,
@@ -729,7 +746,7 @@ impl Data {
                 if seconds == 0 || seconds > MAX_SECONDS {
                     return Err("Informe uma duração válida.".into());
                 }
-                self.add_session(day, subject, seconds)?;
+                self.add_session(day, subject, seconds, None)?;
             }
             Action::Correction {
                 id,
@@ -842,6 +859,9 @@ impl Data {
                 .all(|p| self.exercises.iter().any(|e| e.id == p.exercise))
             && self.sessions.iter().all(|s| {
                 self.subject(s.subject).is_ok()
+                    && s.studied_on.is_none_or(|day| {
+                        day != s.day && validate_day(day).is_ok() && validate_day(s.day).is_ok()
+                    })
                     && validate_session_note(&s.note).is_ok()
                     && s.other <= MAX_SECONDS
                     && s.attempts.iter().all(|a| {
@@ -1228,6 +1248,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 120,
             },
             now,
@@ -1278,6 +1299,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 0,
             },
             now,
@@ -1288,6 +1310,7 @@ mod tests {
             .apply(
                 Action::Start {
                     subject: 1,
+                    day: None,
                     initial_seconds: 0,
                 },
                 now,
@@ -1389,6 +1412,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 0,
             },
             now + Duration::days(1),
@@ -1448,6 +1472,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 0,
             },
             now,
@@ -1578,6 +1603,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 0,
             },
             now,
@@ -1613,6 +1639,7 @@ mod tests {
             .apply(
                 Action::Start {
                     subject: 1,
+                    day: None,
                     initial_seconds: MAX_INITIAL_SECONDS + 1,
                 },
                 now,
@@ -1624,6 +1651,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: MAX_INITIAL_SECONDS,
             },
             now,
@@ -1658,6 +1686,60 @@ mod tests {
     }
 
     #[test]
+    fn shifted_sessions_credit_the_selected_day_and_keep_the_actual_start() {
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let today = now.date_naive();
+        let mut data = Data::default();
+        for name in ["Música", "Programação"] {
+            data.apply(Action::Subject { name: name.into() }, now, None)
+                .unwrap();
+        }
+        data.apply(uniform_goal(None, 10), now - Duration::days(2), None)
+            .unwrap();
+        for (index, day) in [today - Duration::days(1), today + Duration::days(1)]
+            .into_iter()
+            .enumerate()
+        {
+            data.apply(
+                Action::Start {
+                    subject: 1,
+                    day: Some(day),
+                    initial_seconds: 240,
+                },
+                now,
+                None,
+            )
+            .unwrap();
+            let session = &data.sessions[index];
+            assert_eq!(session.day, day);
+            assert_eq!(session.studied_on, Some(today));
+            assert_eq!(data.active.as_ref().unwrap().started, Some(now.timestamp()));
+            assert!(data.pending_goals(day, 360).is_empty());
+            assert_eq!(
+                data.pending_goals(today, 360),
+                vec![("Meta do dia".into(), 600)]
+            );
+            data.apply(Action::Finish, now + Duration::minutes(6), Some(360))
+                .unwrap();
+        }
+        data.apply(
+            Action::SaveSessionNote {
+                id: data.sessions[1].id,
+                note: "Escalas".into(),
+                next_subject: Some(2),
+            },
+            now + Duration::minutes(7),
+            None,
+        )
+        .unwrap();
+        let restored: Data = serde_json::from_value(serde_json::to_value(&data).unwrap()).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored.sessions[2].day, today + Duration::days(1));
+        assert_eq!(restored.sessions[2].studied_on, Some(today));
+        assert_eq!(restored.sessions[2].other, 0);
+    }
+
+    #[test]
     fn deleting_ended_session_removes_its_attempts_and_protects_active_sessions() {
         let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
         let day = now.date_naive();
@@ -1683,6 +1765,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 20,
             },
             now,
@@ -1774,6 +1857,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 0,
             },
             now,
@@ -1949,6 +2033,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 420,
             },
             now,
@@ -2057,6 +2142,7 @@ mod tests {
         data.apply(
             Action::Start {
                 subject: 1,
+                day: None,
                 initial_seconds: 0,
             },
             now,

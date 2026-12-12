@@ -329,7 +329,7 @@ progress::-moz-progress-bar {
 .timer-subject p {
   font: 500 1.65rem/1.12 var(--serif);
 }
-.timer-subject time {
+.timer-subject small {
   font-size: 0.9rem;
   color: var(--muted);
 }
@@ -1034,8 +1034,9 @@ summary:hover {
 .setting-row:last-child {
   padding-bottom: 0.2rem;
 }
-.debug-option {
+.setting-option {
   cursor: pointer;
+  flex-wrap: nowrap;
 }
 .diagnostics {
   border-top: 1px solid var(--rule);

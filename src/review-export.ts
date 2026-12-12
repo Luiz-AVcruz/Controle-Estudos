@@ -8,6 +8,7 @@ import {
   MAX_DAY,
   MIN_DAY,
   sessionTime,
+  studyDateNote,
 } from './study.ts';
 import type { Data, Day, Session } from './study.ts';
 
@@ -57,6 +58,8 @@ function sessionMarkdown(data: Data, session: Session) {
     (attempt) => `  - ${literal(exerciseTitle(data, attempt.exercise))}: ${duration(attempt.seconds)}`,
   );
   const lines = [`- **${literal(subjectName(data, session.subject))}** — ${duration(total)}`];
+  const dateNote = studyDateNote(session.day, session.studied_on);
+  if (dateNote) lines.push(`  - ${dateNote}`);
   if (session.other > 0) lines.push(`  - Sem exercício: ${duration(session.other)}`);
   lines.push(...attempts);
   if (session.note?.trim()) lines.push(`  - Anotação: ${literal(session.note)}`);
@@ -75,7 +78,7 @@ function dailyTargetSummary(
   if (status === 'missed') {
     return `Não cumprida — ${duration(studyTime)} de ${duration(targetSeconds)} (faltaram ${duration(targetSeconds - studyTime)})`;
   }
-  if (day > today) return `Planejada — ${duration(studyTime)} de ${duration(targetSeconds)}`;
+  if (day > today && !studyTime) return `Planejada — ${duration(studyTime)} de ${duration(targetSeconds)}`;
   return `Em andamento — ${duration(studyTime)} de ${duration(targetSeconds)} (faltam ${duration(Math.max(0, targetSeconds - studyTime))})`;
 }
 

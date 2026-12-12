@@ -3,7 +3,15 @@ export type Subject = { id: number; name: string };
 type Exercise = { id: number; subject: number; title: string; done: Day | null };
 type Attempt = { exercise: number; seconds: number };
 type DailyGoalDefault = { day: Day; minutes?: number; weekdays?: number[]; subject?: number; month?: Day };
-export type Session = { id: number; day: Day; subject: number; attempts: Attempt[]; other: number; note?: string };
+export type Session = {
+  id: number;
+  day: Day;
+  studied_on?: Day;
+  subject: number;
+  attempts: Attempt[];
+  other: number;
+  note?: string;
+};
 export type Data = {
   subjects: Subject[];
   goals: { day: Day; subject: number; minutes: number }[];
@@ -84,6 +92,15 @@ const formats = {
 
 export function dayLabel(day: Day, long = false) {
   return formats[long ? 'long' : 'short'].format(asUTC(day));
+}
+
+export function studyDayAction(day: Day, today: Day) {
+  return day < today ? 'Compensar' : day > today ? 'Adiantar' : 'Iniciar';
+}
+
+export function studyDateNote(day: Day, studiedOn: Day | undefined) {
+  if (!studiedOn || day === studiedOn) return;
+  return `${day < studiedOn ? 'Compensada' : 'Adiantada'} · feita em ${dayLabel(studiedOn)}`;
 }
 
 export function fullDayLabel(day: Day) {
@@ -191,7 +208,6 @@ export function dailyGoalStatus(
   today: Day,
 ): 'met' | 'missed' | 'pending' | null {
   if (targetSeconds <= 0) return null;
-  if (day > today) return 'pending';
   if (studyTime >= targetSeconds) return 'met';
   return day < today ? 'missed' : 'pending';
 }
@@ -203,7 +219,7 @@ export function dailyGoalLabel(target: number, studied: number, day: Day, today:
     case 'missed':
       return `Não cumprida · faltaram ${duration(target - studied)}`;
     case 'pending':
-      return day > today ? 'Planejada' : `Faltam ${duration(target - studied)}`;
+      return day > today && studied === 0 ? 'Planejada' : `Faltam ${duration(target - studied)}`;
     case null:
       return 'Sem meta';
   }
@@ -309,13 +325,13 @@ export function studyReport(data: Data, range: Range, live: number, subjectId?: 
 }
 
 export function subjectStudy(data: Data, range: Range, subjectId: number, live: number) {
-  const days = new Map<Day, { id: number; other: number; attempts: Attempt[] }[]>();
+  const days = new Map<Day, { id: number; other: number; attempts: Attempt[]; studied_on?: Day }[]>();
   const secondsByExercise = new Map<number, number>();
   for (const session of data.sessions) {
     if (session.subject !== subjectId || !contains(range, session.day)) continue;
     const breakdown = sessionBreakdown(session, data.active, live);
     const entries = days.get(session.day) ?? [];
-    entries.push({ id: session.id, ...breakdown });
+    entries.push({ id: session.id, ...breakdown, ...(session.studied_on && { studied_on: session.studied_on }) });
     days.set(session.day, entries);
     for (const attempt of breakdown.attempts) {
       secondsByExercise.set(attempt.exercise, (secondsByExercise.get(attempt.exercise) ?? 0) + attempt.seconds);

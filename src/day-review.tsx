@@ -1,6 +1,15 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { dailyGoalLabel, dailyGoalStatus, dayStudy, duration, fullDayLabel, localToday, sessionTime } from './study';
+import {
+  dailyGoalLabel,
+  dailyGoalStatus,
+  dayStudy,
+  duration,
+  fullDayLabel,
+  localToday,
+  sessionTime,
+  studyDateNote,
+} from './study';
 import type { Data, Day } from './study';
 import { reviewMarkdown } from './review-export';
 import type { DayReview } from './review-export';
@@ -15,7 +24,7 @@ const audioTypes = {
   mp3: 'audio/mpeg',
 } satisfies Record<NonNullable<DayReview['audio']>, string>;
 
-function ReviewContext({ data, day }: { data: Data; day: Day }) {
+function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: Day; highlightShiftedStudy: boolean }) {
   const { sessions, timeBySubject, studyTime, dailyTarget, goals, exercises, tasks } = dayStudy(data, day, 0);
   const today = localToday();
   const outcome = dailyGoalStatus(dailyTarget, studyTime, day, today);
@@ -66,6 +75,9 @@ function ReviewContext({ data, day }: { data: Data; day: Day }) {
               <li key={session.id}>
                 <strong>{data.subjects.find((subject) => subject.id === session.subject)?.name}</strong>
                 <small>{duration(sessionTime(session))}</small>
+                {highlightShiftedStudy && session.studied_on && (
+                  <p className="muted">{studyDateNote(day, session.studied_on)}</p>
+                )}
                 {session.note && <p>{session.note}</p>}
               </li>
             ))}
@@ -89,6 +101,7 @@ function ReviewContext({ data, day }: { data: Data; day: Day }) {
 export function DayReviewDialog({
   day,
   data,
+  highlightShiftedStudy,
   initial,
   onSaved,
   onClose,
@@ -96,6 +109,7 @@ export function DayReviewDialog({
 }: {
   day: Day;
   data: Data;
+  highlightShiftedStudy: boolean;
   initial: DayReview;
   onSaved: (hasReview: boolean) => void;
   onClose: () => void;
@@ -400,7 +414,7 @@ export function DayReviewDialog({
               />
             </div>
           </fieldset>
-          <ReviewContext data={data} day={day} />
+          <ReviewContext data={data} day={day} highlightShiftedStudy={highlightShiftedStudy} />
         </div>
         {error && (
           <p className="message error" role="alert">

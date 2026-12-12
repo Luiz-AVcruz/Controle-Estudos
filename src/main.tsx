@@ -28,6 +28,7 @@ import {
   sessionTime,
   shift,
   startOfMonth,
+  studyDayAction,
 } from './study';
 import type { Data, Day, Session, Subject } from './study';
 import './style.css';
@@ -41,7 +42,8 @@ type Editor =
   | { kind: 'task'; day: Day; fromReview?: string }
   | { kind: 'delete_task' | 'delete_exercise'; day: Day; id: number; title: string }
   | { kind: 'rename_exercise' | 'rename_task' | 'move_exercise' | 'move_task'; id: number; day: Day; title: string }
-  | { kind: 'start'; subject: number }
+  | { kind: 'confirm_study_day'; subject: number; day: Day }
+  | { kind: 'start'; subject: number; day?: Day }
   | { kind: 'switch_subject'; subject: number }
   | { kind: 'finish_note'; session: Session; nextSubject?: number }
   | HistoryEditor;
@@ -58,7 +60,7 @@ type Action =
   | { type: 'plan_exercise' | 'toggle_exercise' | 'unplan_exercise' | 'delete_exercise'; day: Day; id: number }
   | { type: 'rename_exercise' | 'rename_task'; id: number; title: string }
   | { type: 'move_exercise' | 'move_task'; id: number; day: Day; destination: Day }
-  | { type: 'start'; subject: number; initial_seconds?: number }
+  | { type: 'start'; subject: number; initial_seconds?: number; day?: Day }
   | { type: 'delete_session'; id: number }
   | { type: 'save_session_note'; id: number; note: string; next_subject?: number }
   | { type: 'select'; exercise: number | null }
@@ -135,6 +137,9 @@ function App() {
     return stored === 'dark' || stored === 'system' ? stored : 'light';
   });
   const [debug, setDebug] = useState(() => readPreference('horas.debug') === 'true');
+  const [highlightShiftedStudy, setHighlightShiftedStudy] = useState(
+    () => readPreference('horas.highlight-shifted-study') !== 'false',
+  );
   const [editor, setEditor] = useState<Editor>();
   const [review, setReview] = useState<{ day: Day; initial: DayReview; opener: HTMLButtonElement }>();
   const [alreadyStudying, setAlreadyStudying] = useState(false);
@@ -206,10 +211,11 @@ function App() {
     try {
       localStorage.setItem('horas.theme', theme);
       localStorage.setItem('horas.debug', String(debug));
+      localStorage.setItem('horas.highlight-shifted-study', String(highlightShiftedStudy));
     } catch {
       /* As escolhas continuam válidas para a janela aberta. */
     }
-  }, [theme, debug]);
+  }, [theme, debug, highlightShiftedStudy]);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -219,6 +225,7 @@ function App() {
         element.querySelector<HTMLInputElement>('[name="minutes"]:enabled, [name="goal-weekday"]:enabled')?.focus();
     }
     if (editor?.kind === 'finish_note') element?.querySelector('textarea')?.focus();
+    if (editor?.kind === 'start') element?.querySelector<HTMLInputElement>('[name="minutes"]')?.focus();
   }, [editor]);
 
   function openDate(date: Day, destination: 'plan' | 'history') {
@@ -310,7 +317,7 @@ function App() {
   ).length;
   const total = (s: Session) => sessionTime(s, data.active, live);
   const elapsed = current ? total(current) : 0;
-  const periodProps = { data, selected, today, live };
+  const periodProps = { data, selected, today, live, highlightShiftedStudy };
   const timerState = current
     ? interrupted
       ? 'Sessão interrompida'
@@ -322,15 +329,30 @@ function App() {
   const deleting =
     editor?.kind === 'delete_task' || editor?.kind === 'delete_exercise' || editor?.kind === 'delete_session';
 
-  async function requestStart(subject: number, opener: HTMLButtonElement | null) {
+  async function startSession(subject: number, initialSeconds: number, day?: Day) {
+    if (!(await act({ type: 'start', subject, initial_seconds: initialSeconds, day }))) return false;
+    dialog.current?.close();
+    setAlreadyStudying(false);
+    setDay(day === localToday() ? undefined : day);
+    timerHeading.current?.focus();
+    return true;
+  }
+
+  async function prepareStart(subject: number, day?: Day) {
     if (alreadyStudying) {
-      opener?.focus();
-      openEditor({ kind: 'start', subject });
+      openEditor({ kind: 'start', subject, day });
       return false;
     }
-    const started = await act({ type: 'start', subject });
-    if (started && view === 'plan') timerHeading.current?.focus();
-    return started;
+    return startSession(subject, 0, day);
+  }
+
+  function requestStart(subject: number, opener: HTMLButtonElement) {
+    opener.focus();
+    if (selected !== today) {
+      openEditor({ kind: 'confirm_study_day', subject, day: selected });
+    } else {
+      void prepareStart(subject);
+    }
   }
 
   async function completeSession(nextSubject?: number) {
@@ -364,6 +386,8 @@ function App() {
     const title = get(form, 'title');
     let action: Action;
     switch (editor.kind) {
+      case 'confirm_study_day':
+        return prepareStart(editor.subject, editor.day);
       case 'switch_subject':
         return completeSession(Number(get(form, 'subject')));
       case 'finish_note':
@@ -436,8 +460,7 @@ function App() {
         break;
       }
       case 'start':
-        action = { type: 'start', subject: editor.subject, initial_seconds: Number(get(form, 'minutes')) * 60 };
-        break;
+        return startSession(editor.subject, Number(get(form, 'minutes')) * 60, editor.day);
       case 'manual':
         action = {
           type: 'manual',
@@ -460,10 +483,6 @@ function App() {
     }
     if (!(await act(action))) return false;
     dialog.current?.close();
-    if (editor.kind === 'start') {
-      setAlreadyStudying(false);
-      timerHeading.current?.focus();
-    }
     if (editor.kind === 'delete_session') sessionsHeading.current?.focus();
     if (editor.kind === 'delete_exercise' || editor.kind === 'move_exercise') exerciseHeading.current?.focus();
     if (editor.kind === 'delete_task' || editor.kind === 'move_task') taskHeading.current?.focus();
@@ -588,7 +607,11 @@ function App() {
           {current && (
             <div className="timer-subject">
               <p>{subjectName(current.subject)}</p>
-              {current.day !== today && <time dateTime={current.day}>{dayLabel(current.day)}</time>}
+              {(current.studied_on || current.day !== today) && (
+                <small>
+                  Conta para <time dateTime={current.day}>{dayLabel(current.day)}</time>
+                </small>
+              )}
             </div>
           )}
           <div className="timer-dial">
@@ -640,7 +663,11 @@ function App() {
                     {data.exercises.find((e) => e.id === currentAttempt.exercise)?.done == null && (
                       <button
                         onClick={() =>
-                          void act({ type: 'toggle_exercise', id: currentAttempt.exercise, day: current.day })
+                          void act({
+                            type: 'toggle_exercise',
+                            id: currentAttempt.exercise,
+                            day: current.studied_on ? today : current.day,
+                          })
                         }
                       >
                         Marcar concluído
@@ -757,7 +784,7 @@ function App() {
                     <details className="surface history-goals">
                       <summary>
                         Metas por matéria
-                        {selected <= today && (
+                        {(selected <= today || subjectGoalsMet > 0) && (
                           <small>
                             {subjectGoalsMet} de {goals.length} cumpridas
                           </small>
@@ -787,6 +814,7 @@ function App() {
                     key={selected}
                     data={data}
                     live={live}
+                    highlightShiftedStudy={highlightShiftedStudy}
                     day={selected}
                     sessions={daySessions}
                     heading={sessionsHeading}
@@ -794,7 +822,7 @@ function App() {
                   />
                 </>
               ) : (
-                <HistoryExercises data={data} live={live} />
+                <HistoryExercises data={data} live={live} highlightShiftedStudy={highlightShiftedStudy} />
               )}
             </section>
           )}
@@ -998,6 +1026,8 @@ function App() {
               setTheme={setTheme}
               dailyGoalWeek={scheduledGoalWeek(data, today).weekdays}
               editDailyGoal={() => openEditor({ kind: 'goal', day: today, scope: 'week' })}
+              highlightShiftedStudy={highlightShiftedStudy}
+              setHighlightShiftedStudy={setHighlightShiftedStudy}
               debug={debug}
               setDebug={setDebug}
               running={running}
@@ -1025,6 +1055,7 @@ function App() {
         <DayReviewDialog
           day={review.day}
           data={data}
+          highlightShiftedStudy={highlightShiftedStudy}
           initial={review.initial}
           onSaved={(hasReview) => updateReviewDay(review.day, hasReview)}
           onClose={() => {
@@ -1043,6 +1074,7 @@ function App() {
         ref={dialog}
         className="desk-editor"
         aria-labelledby="editor-title"
+        aria-describedby={editor?.kind === 'confirm_study_day' ? 'study-day-explanation' : undefined}
         onClose={() => {
           if (editor?.kind === 'finish_note') timerHeading.current?.focus();
           setEditor(undefined);
@@ -1069,6 +1101,8 @@ function App() {
                     rename_task: 'Editar afazer',
                     move_exercise: 'Mover exercício',
                     move_task: 'Mover afazer',
+                    confirm_study_day:
+                      editor.kind === 'confirm_study_day' ? `${studyDayAction(editor.day, today)} estudo?` : '',
                     start: 'Quanto tempo você já estudou?',
                     switch_subject: 'Trocar matéria',
                     finish_note: 'O que você estudou?',
@@ -1080,9 +1114,17 @@ function App() {
                   }[editor.kind]}
             </h2>
             <fieldset disabled={busy}>
-              {editor.kind === 'switch_subject' ? (
+              {editor.kind === 'confirm_study_day' ? (
+                <p id="study-day-explanation">
+                  O estudo de <strong>{subjectName(editor.subject)}</strong> começa agora. O tempo vai contar para{' '}
+                  <time dateTime={editor.day}>{dayLabel(editor.day)}</time> e para as metas desse dia.
+                </p>
+              ) : editor.kind === 'switch_subject' ? (
                 <>
                   <p>A sessão de {subjectName(editor.subject)} termina ao confirmar a troca.</p>
+                  {current?.studied_on && current.day !== today && (
+                    <p>A próxima sessão também conta para {dayLabel(current.day)}.</p>
+                  )}
                   <Subjects subjects={data.subjects.filter((subject) => subject.id !== editor.subject)} />
                 </>
               ) : editor.kind === 'finish_note' || editor.kind === 'session_note' ? (
@@ -1187,10 +1229,13 @@ function App() {
                   </div>
                 </>
               ) : editor.kind === 'start' ? (
-                <label>
-                  Minutos
-                  <input type="number" name="minutes" min="1" max="1440" step="1" required />
-                </label>
+                <>
+                  {editor.day && <p>O tempo vai contar para {dayLabel(editor.day)}.</p>}
+                  <label>
+                    Minutos
+                    <input type="number" name="minutes" min="1" max="1440" step="1" required />
+                  </label>
+                </>
               ) : editor.kind === 'goal' ? (
                 <GoalFields
                   data={data}
@@ -1259,6 +1304,16 @@ function App() {
                   <button className="primary">
                     {editor.nextSubject === undefined ? 'Salvar' : 'Salvar e iniciar'}
                   </button>
+                </div>
+              ) : editor.kind === 'confirm_study_day' ? (
+                <div className="inline editor-actions">
+                  <button type="button" onClick={() => dialog.current?.close()}>
+                    Cancelar
+                  </button>
+                  <button type="button" onClick={() => void prepareStart(editor.subject)}>
+                    Contar para hoje
+                  </button>
+                  <button className="primary">{studyDayAction(editor.day, today)}</button>
                 </div>
               ) : deleting ? (
                 <div className="inline editor-actions">

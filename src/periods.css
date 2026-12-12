@@ -124,14 +124,18 @@
   color: var(--muted);
   font-size: 0.86rem;
 }
+.preview-study-note {
+  margin-bottom: 0.5rem;
+  font-size: 0.86rem;
+}
 .preview-items {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .preview-items li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  justify-content: space-between;
   align-items: baseline;
   gap: 0.3rem 0.55rem;
   padding-block: 0.3rem;
@@ -139,6 +143,10 @@
 }
 .preview-items small {
   display: block;
+}
+.preview-items li > .figures {
+  flex: none;
+  white-space: nowrap;
 }
 .preview-checklist {
   margin-top: 0.45rem;
@@ -148,6 +156,7 @@
   padding-top: 0.4rem;
 }
 .preview-checklist li {
+  display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
 }

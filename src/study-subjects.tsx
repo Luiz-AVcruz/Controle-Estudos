@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
-import { dailyGoalStatus, duration } from './study';
+import { dailyGoalStatus, duration, studyDayAction } from './study';
 import type { Data, Day, Subject } from './study';
 
 export function StudySubjects({
@@ -31,6 +31,7 @@ export function StudySubjects({
   const moved = useRef(false);
   const [drag, setDrag] = useState<{ id: number; x: number; y: number; position?: number }>();
   const [announcement, setAnnouncement] = useState('');
+  const startLabel = studyDayAction(day, today);
   const draggedIndex = subjects.findIndex((subject) => subject.id === drag?.id);
   const insertion = drag?.position !== draggedIndex && drag?.position !== draggedIndex + 1 ? drag?.position : undefined;
 
@@ -201,10 +202,10 @@ export function StudySubjects({
                 type="button"
                 className="subject-start"
                 disabled={sessionOpen}
-                aria-label={`Iniciar sessão de ${subject.name}${day === today ? '' : ' hoje'}`}
+                aria-label={`${startLabel} sessão de ${subject.name}`}
                 onClick={(event) => start(subject.id, event.currentTarget)}
               >
-                {day === today ? 'Iniciar' : 'Iniciar hoje'}
+                {startLabel}
               </button>
             </li>
           );
