@@ -1,0 +1,239 @@
+.desk-editor[data-editor='goal'] {
+  --goal-top: clamp(0.75rem, (100vh - 35rem) / 2, 8rem);
+  inset-block: var(--goal-top) auto;
+  margin-block: 0;
+  max-height: calc(100% - var(--goal-top) - 0.75rem);
+  max-width: none;
+  width: min(32rem, calc(100% - 1.5rem));
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+
+.desk-editor[data-editor='goal'] h2 {
+  font-size: 1.9rem;
+  margin-bottom: 1.1rem;
+}
+
+.desk-editor[data-editor='goal'] .editor-form > fieldset {
+  gap: 0.95rem;
+}
+
+.goal-scopes legend {
+  padding: 0;
+  margin-bottom: 0.35rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.goal-scope-options,
+.goal-month-options {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.goal-scope-options {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0.2rem;
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+
+@media (max-width: 430px) {
+  .goal-scope-options {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 0.85fr);
+    font-size: 0.9rem;
+  }
+}
+
+.editor-form .goal-choice {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.goal-choice input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+}
+
+.goal-choice span {
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  padding: 0.28rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  text-align: center;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.goal-choice input:not(:disabled) + span:hover {
+  background: var(--hover);
+}
+
+.goal-choice input:checked + span {
+  border-color: var(--timer-rule);
+  background: var(--calendar-selected);
+  color: var(--green);
+  font-weight: 600;
+}
+
+.goal-choice input:focus-visible + span {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
+}
+
+.goal-choice input:disabled + span {
+  color: var(--muted);
+  opacity: 0.58;
+  cursor: default;
+}
+
+@media (forced-colors: active) {
+  .goal-choice input:checked + span {
+    border-color: Highlight;
+  }
+  .goal-choice input:focus-visible + span {
+    outline-color: Highlight;
+  }
+}
+
+.goal-fields input[type='number'] {
+  appearance: textfield;
+}
+
+.goal-fields input[type='number']::-webkit-inner-spin-button,
+.goal-fields input[type='number']::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.editor-form .goal-fields[hidden] {
+  display: none;
+}
+
+.goal-sheet {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--page);
+}
+
+.goal-time-head {
+  column-gap: 0.65rem;
+}
+
+.goal-date {
+  font-weight: 600;
+}
+
+.editor-form .goal-vary,
+.editor-form .goal-amount,
+.goal-year {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.goal-vary {
+  min-height: 28px;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.goal-amount {
+  justify-self: start;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.goal-amount input[type='number'] {
+  width: 5.25rem;
+  min-height: 42px;
+  padding: 0.25rem 0.6rem;
+  color: var(--ink);
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-form .goal-weekdays {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.goal-weekdays label {
+  color: var(--muted);
+  text-align: center;
+  font-size: 0.86rem;
+}
+
+.goal-weekdays input[type='number'] {
+  width: 100%;
+  padding-inline: 0.1rem;
+  color: var(--ink);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-weekdays [data-weekend] input {
+  background: var(--calendar-weekend);
+}
+
+.goal-month {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.goal-month-head {
+  column-gap: 0.4rem;
+}
+
+.goal-year {
+  font-size: 0.9rem;
+}
+
+.goal-year input[type='number'] {
+  width: 4.3rem;
+  margin-inline-start: -1px;
+  padding-inline: 0.25rem;
+  border-color: var(--rule);
+  border-radius: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-year input:focus-visible {
+  z-index: 1;
+}
+
+.goal-month-options {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  font-size: 0.94rem;
+}
+
+.goal-validity {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.goal-fields .text-action {
+  justify-self: start;
+  padding-inline: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+@media (max-width: 430px) {
+  .editor-form .goal-weekdays {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.35rem;
+  }
+}

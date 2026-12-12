@@ -1,11 +1,30 @@
 import { useState } from 'react';
-import { MAX_DAY, asUTC, dayLabel, defaultDailyGoal, scheduledGoalWeek, startOfMonth } from './study';
+import { MAX_DAY, defaultDailyGoal, fullDayLabel, monthLabel, scheduledGoalWeek, startOfMonth } from './study';
 import type { Data, Day } from './study';
+import './goals.css';
 
 export type GoalScope = 'day' | 'week' | 'month';
 
 const weekdays = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
-const monthName = new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' });
+const months = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+const scopes = [
+  ['day', 'Este dia'],
+  ['week', 'Padrão semanal'],
+  ['month', 'Um mês'],
+] as const;
 
 function WeekFields({ initial }: { initial: number[] }) {
   const [minutes, setMinutes] = useState(String(initial[0]));
@@ -13,19 +32,20 @@ function WeekFields({ initial }: { initial: number[] }) {
   const [varies, setVaries] = useState(initial.some((day) => day !== initial[0]));
 
   return (
-    <>
-      <label className="goal-vary">
-        <input type="checkbox" checked={varies} onChange={(event) => setVaries(event.currentTarget.checked)} />
-        Variar por dia da semana
-      </label>
+    <div className="goal-sheet">
+      <div className="between goal-time-head">
+        <strong>Minutos por dia</strong>
+        <label className="goal-vary">
+          <input type="checkbox" checked={varies} onChange={(event) => setVaries(event.currentTarget.checked)} />
+          Variar por dia da semana
+        </label>
+      </div>
       {varies ? (
         <fieldset className="goal-weekdays">
-          <legend>Minutos por dia</legend>
+          <legend className="sr-only">Minutos por dia da semana</legend>
           {weekdays.map((name, index) => (
-            <label key={name}>
-              <span aria-hidden="true" title={name}>
-                {name.slice(0, 3)}
-              </span>
+            <label key={name} data-weekend={index >= 5 || undefined}>
+              <span aria-hidden="true">{name.slice(0, 3)}</span>
               <input
                 name="goal-weekday"
                 type="number"
@@ -43,13 +63,13 @@ function WeekFields({ initial }: { initial: number[] }) {
           ))}
         </fieldset>
       ) : (
-        <label>
-          Minutos por dia
+        <label className="goal-amount">
           <input
             name="minutes"
             type="number"
             min="0"
             max="1440"
+            aria-label="Minutos por dia"
             required
             value={minutes}
             onChange={(event) => {
@@ -58,9 +78,11 @@ function WeekFields({ initial }: { initial: number[] }) {
               setDays(weekdays.map(() => value));
             }}
           />
+          <span aria-hidden="true">min</span>
         </label>
       )}
-    </>
+      <small className="muted">Use 0 nos dias sem meta.</small>
+    </div>
   );
 }
 
@@ -100,76 +122,117 @@ export function GoalFields({
 
   return (
     <>
-      <label>
-        Aplicar em
-        <select name="goal-scope" value={scope} onChange={(event) => setScope(event.currentTarget.value as GoalScope)}>
-          <option value="week">Padrão semanal</option>
-          <option value="day">Só em {dayLabel(day)}</option>
-          <option value="month">Um mês específico</option>
-        </select>
-      </label>
+      <fieldset className="goal-scopes">
+        <legend>Quando vale</legend>
+        <div className="goal-scope-options">
+          {scopes.map(([value, label]) => (
+            <label className="goal-choice" key={value}>
+              <input
+                name="goal-scope"
+                type="radio"
+                value={value}
+                checked={scope === value}
+                onChange={() => setScope(value)}
+              />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       <fieldset className="goal-fields" hidden={scope !== 'day'} disabled={scope !== 'day'}>
-        <label>
-          Minutos
-          <input
-            type="number"
-            name="minutes"
-            min="0"
-            max="1440"
-            defaultValue={dayOverride?.minutes ?? defaultDailyGoal(data, day, subject)}
-            required
-          />
-        </label>
-        <p className="muted">Use 0 para deixar esta data sem meta.</p>
+        <div className="goal-sheet">
+          <p className="goal-date">
+            <time dateTime={day}>{fullDayLabel(day)}</time>
+          </p>
+          <label className="goal-amount">
+            <input
+              type="number"
+              name="minutes"
+              min="0"
+              max="1440"
+              aria-label="Minutos neste dia"
+              defaultValue={dayOverride?.minutes ?? defaultDailyGoal(data, day, subject)}
+              required
+            />
+            <span aria-hidden="true">min</span>
+          </label>
+          <small className="muted">Use 0 para deixar este dia sem meta.</small>
+        </div>
         {dayOverride && (
           <button type="button" className="text-action" onClick={() => reset()}>
-            Remover ajuste da data
+            Remover ajuste do dia
           </button>
         )}
       </fieldset>
       <fieldset className="goal-fields" hidden={scope !== 'week'} disabled={scope !== 'week'}>
         <WeekFields initial={regular.weekdays} />
-        <p className="muted">Vale a partir de hoje. Use 0 nos dias sem meta.</p>
-        {(regular.monthOverride || dayOverride) && <p className="muted">Os ajustes de data e mês continuam valendo.</p>}
+        <p className="goal-validity">
+          Vale a partir de hoje.
+          {(regular.monthOverride || dayOverride) && ' Os ajustes de dia e de mês continuam valendo.'}
+        </p>
       </fieldset>
       <fieldset className="goal-fields" hidden={scope !== 'month'} disabled={scope !== 'month'}>
         <div className="goal-month">
-          <label>
-            Mês
-            <select
-              name="goal-month"
-              value={selectedMonthNumber}
-              onChange={(event) => setMonthNumber(event.currentTarget.value)}
-            >
-              {Array.from({ length: 12 }, (_, index) => {
-                const value = String(index + 1).padStart(2, '0');
-                const name = monthName.format(asUTC(`2000-${value}-01`));
-                return (
-                  <option key={value} value={value} disabled={value < firstMonth}>
-                    {name}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-          <label>
-            Ano
-            <input
-              name="goal-year"
-              type="number"
-              min={currentYear}
-              max={maxYear}
-              value={year}
-              onChange={(event) => setYear(event.currentTarget.value)}
-              required
-            />
-          </label>
+          <div className="between goal-month-head">
+            <strong id="goal-month-title">Mês da meta</strong>
+            <div className="goal-year">
+              <label htmlFor="goal-year">Ano</label>
+              <div className="date-stepper">
+                <button
+                  type="button"
+                  aria-label="Ano anterior"
+                  disabled={!validMonth || year <= currentYear}
+                  onClick={() => setYear(String(Number(year) - 1))}
+                >
+                  ‹
+                </button>
+                <input
+                  id="goal-year"
+                  name="goal-year"
+                  type="number"
+                  min={currentYear}
+                  max={maxYear}
+                  value={year}
+                  onChange={(event) => setYear(event.currentTarget.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  aria-label="Próximo ano"
+                  disabled={!validMonth || year >= maxYear}
+                  onClick={() => setYear(String(Number(year) + 1))}
+                >
+                  ›
+                </button>
+              </div>
+            </div>
+          </div>
+          <div className="goal-month-options" role="radiogroup" aria-labelledby="goal-month-title">
+            {months.map((name, index) => {
+              const value = String(index + 1).padStart(2, '0');
+              return (
+                <label className="goal-choice" key={value}>
+                  <input
+                    name="goal-month"
+                    type="radio"
+                    value={value}
+                    aria-label={name}
+                    disabled={value < firstMonth}
+                    checked={selectedMonthNumber === value}
+                    onChange={() => setMonthNumber(value)}
+                  />
+                  <span>{name.slice(0, 3)}</span>
+                </label>
+              );
+            })}
+          </div>
         </div>
         <WeekFields key={monthDate} initial={monthly.weekdays} />
-        <p className="muted">
-          {monthDate === currentMonth ? 'Vale de hoje até o fim do mês.' : 'Vale só no mês escolhido.'} Use 0 nos dias
-          sem meta.
-        </p>
+        {validMonth && (
+          <p className="goal-validity">
+            {monthDate === currentMonth ? 'Vale de hoje até o fim do mês.' : `Vale só em ${monthLabel(monthDate)}.`}
+          </p>
+        )}
         {validMonth && monthly.monthOverride && (
           <button type="button" className="text-action" onClick={() => reset(month)}>
             Usar o padrão semanal

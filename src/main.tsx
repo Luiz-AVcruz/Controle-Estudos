@@ -1073,10 +1073,12 @@ function App() {
       <dialog
         ref={dialog}
         className="desk-editor"
+        data-editor={editor?.kind}
         aria-labelledby="editor-title"
         aria-describedby={editor?.kind === 'confirm_study_day' ? 'study-day-explanation' : undefined}
         onClose={() => {
           if (editor?.kind === 'finish_note') timerHeading.current?.focus();
+          if (editor?.kind === 'goal') setError('');
           setEditor(undefined);
         }}
         onCancel={(event) => {
@@ -1113,7 +1115,25 @@ function App() {
                       editor.kind === 'correction' && editor.attempt === null ? 'Corrigir total' : 'Corrigir tentativa',
                   }[editor.kind]}
             </h2>
-            <fieldset disabled={busy}>
+            <fieldset
+              disabled={busy}
+              onInvalid={
+                editor.kind === 'goal'
+                  ? (event) => {
+                      event.preventDefault();
+                      const input = event.currentTarget.querySelector<HTMLInputElement>('input:invalid');
+                      if (input !== event.target) return;
+                      setError(
+                        input.name === 'goal-year'
+                          ? `Escolha um ano entre ${today.slice(0, 4)} e ${MAX_DAY.slice(0, 4)}.`
+                          : 'Use um número inteiro de 0 a 1.440 minutos.',
+                      );
+                      input.focus();
+                    }
+                  : undefined
+              }
+              onChange={editor.kind === 'goal' && error ? () => setError('') : undefined}
+            >
               {editor.kind === 'confirm_study_day' ? (
                 <p id="study-day-explanation">
                   O estudo de <strong>{subjectName(editor.subject)}</strong> começa agora. O tempo vai contar para{' '}
@@ -1336,7 +1356,9 @@ function App() {
                           ? 'Incluir no dia'
                           : editor.kind === 'manual'
                             ? 'Registrar'
-                            : 'Salvar'}
+                            : editor.kind === 'goal'
+                              ? 'Salvar meta'
+                              : 'Salvar'}
                   </button>
                 </div>
               )}

@@ -944,50 +944,6 @@ summary:hover {
   display: grid;
   gap: 0.2rem;
 }
-.editor-form .goal-fields[hidden] {
-  display: none;
-}
-.goal-fields .text-action {
-  justify-self: start;
-}
-.editor-form .goal-vary {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 28px;
-  width: fit-content;
-}
-.goal-month {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.65rem;
-}
-.editor-form .goal-weekdays {
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 0.45rem;
-}
-.goal-weekdays legend {
-  padding: 0 0 0.2rem;
-}
-.goal-weekdays label {
-  font-size: 0.87rem;
-  color: var(--muted);
-}
-.goal-weekdays input {
-  appearance: textfield;
-  width: 100%;
-  padding-inline: 0.35rem;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-.goal-weekdays input::-webkit-inner-spin-button {
-  appearance: none;
-}
-@media (max-width: 430px) {
-  .editor-form .goal-weekdays {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
 .editor-form textarea {
   width: 100%;
   resize: vertical;
