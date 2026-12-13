@@ -370,6 +370,44 @@ mod tests {
     }
 
     #[test]
+    fn backup_restores_task_order_categories_and_partial_progress() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join(DB_NAME);
+        let mut data = open(&db).unwrap();
+        let now = Local::now();
+        let day = now.date_naive();
+        for action in [
+            serde_json::json!({"type":"category","name":"Rotina"}),
+            serde_json::json!({"type":"add_routine","title":"Escovar os dentes","start":day,
+                "weekdays":[1,2,3,4,5,6,7],"category":1,"steps":["Manhã","Noite"]}),
+            serde_json::json!({"type":"task","day":day,"title":"Comprar pasta"}),
+            serde_json::json!({"type":"toggle_routine_step","id":2,"day":day,"index":0}),
+            serde_json::json!({"type":"reorder_tasks","ids":[3,2],"id":3,"category":1}),
+        ] {
+            data.apply(serde_json::from_value(action).unwrap(), now, None)
+                .unwrap();
+        }
+        save(&db, &data).unwrap();
+        let archive = backup(&db, &temp.path().join("backups")).unwrap();
+        let destination = temp.path().join("restored.sqlite3");
+        open(&destination).unwrap();
+        restore(
+            &destination,
+            &temp.path().join("before"),
+            fs::File::open(archive).unwrap(),
+        )
+        .unwrap();
+        let restored = serde_json::to_value(open(&destination).unwrap()).unwrap();
+        assert_eq!(restored, serde_json::to_value(data).unwrap());
+        assert_eq!(restored["task_order"], serde_json::json!([3, 2]));
+        assert_eq!(restored["tasks"][0]["category"], 1);
+        assert_eq!(
+            restored["routines"][0]["checked"][day.to_string()],
+            serde_json::json!([0])
+        );
+    }
+
+    #[test]
     fn restores_v1_backup_without_overwriting_with_stale_reviews() {
         let temp = tempfile::tempdir().unwrap();
         let legacy = temp.path().join("legacy.sqlite3");

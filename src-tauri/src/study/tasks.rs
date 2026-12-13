@@ -4,6 +4,9 @@ use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
+#[cfg(test)]
+mod tests;
+
 const MAX_STEPS: usize = 50;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

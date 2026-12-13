@@ -1,0 +1,514 @@
+use super::*;
+use chrono::{Duration, TimeZone};
+
+#[test]
+fn task_reminders_follow_pending_days_and_respect_exceptions() {
+    let monday = Local.with_ymd_and_hms(2026, 5, 11, 8, 30, 0).unwrap();
+    let tuesday = monday + Duration::days(1);
+    let timing = TaskTiming {
+        time: Some("08:30".into()),
+        notify: true,
+    };
+    let mut data = Data::default();
+    for carry in [false, true] {
+        data.apply(
+            Action::Task {
+                day: monday.date_naive(),
+                title: "Comprar pão".into(),
+                timing: timing.clone(),
+                carry,
+                category: None,
+                steps: Vec::new(),
+            },
+            monday,
+            None,
+        )
+        .unwrap();
+    }
+    data.apply(
+        Action::AddRoutine {
+            start: monday.date_naive(),
+            title: "Caminhar".into(),
+            weekdays: vec![1, 2, 3],
+            timing,
+            category: None,
+            steps: Vec::new(),
+        },
+        monday,
+        None,
+    )
+    .unwrap();
+    assert_eq!(data.due_tasks(monday).len(), 3);
+    assert!(data.due_tasks(monday + Duration::minutes(1)).is_empty());
+    data.apply(
+        Action::ToggleRoutine {
+            id: 3,
+            day: monday.date_naive(),
+        },
+        monday,
+        None,
+    )
+    .unwrap();
+    assert_eq!(data.due_tasks(monday).len(), 2);
+    assert_eq!(data.due_tasks(tuesday).len(), 2);
+    data.apply(
+        Action::SkipRoutine {
+            id: 3,
+            day: tuesday.date_naive(),
+        },
+        tuesday,
+        None,
+    )
+    .unwrap();
+    assert_eq!(data.due_tasks(tuesday), vec![(2, "Comprar pão".into())]);
+    data.apply(
+        Action::ToggleTask {
+            id: 2,
+            day: Some(tuesday.date_naive()),
+        },
+        tuesday,
+        None,
+    )
+    .unwrap();
+    assert_eq!(data.tasks[1].completed_on, Some(tuesday.date_naive()));
+    assert!(data.due_tasks(tuesday).is_empty());
+    assert_eq!(
+        data.due_tasks(tuesday + Duration::days(1)),
+        vec![(3, "Caminhar".into())]
+    );
+    data.validate().unwrap();
+    for time in [None, Some("24:00".into()), Some("8:30".into())] {
+        assert!(TaskTiming { time, notify: true }.validate().is_err());
+    }
+}
+
+#[test]
+fn recurring_routines_keep_occurrence_state_and_end_from_selected_date() {
+    let monday = Local.with_ymd_and_hms(2026, 5, 11, 10, 0, 0).unwrap();
+    let mut data = Data::default();
+    data.apply(
+        Action::AddRoutine {
+            timing: TaskTiming::default(),
+            title: "Arrumar a mesa".into(),
+            start: monday.date_naive(),
+            weekdays: vec![1, 3, 5],
+            category: None,
+            steps: Vec::new(),
+        },
+        monday,
+        None,
+    )
+    .unwrap();
+    let id = data.routines[0].id;
+    let wednesday = monday.date_naive() + Duration::days(2);
+    let friday = monday.date_naive() + Duration::days(4);
+    data.apply(
+        Action::ToggleRoutine {
+            id,
+            day: monday.date_naive(),
+        },
+        monday,
+        None,
+    )
+    .unwrap();
+    data.apply(Action::SkipRoutine { id, day: wednesday }, monday, None)
+        .unwrap();
+    data.apply(Action::EndRoutine { id, day: friday }, monday, None)
+        .unwrap();
+    assert_eq!(data.routines[0].done, vec![monday.date_naive()]);
+    assert_eq!(data.routines[0].skipped, vec![wednesday]);
+    assert_eq!(data.routines[0].until, Some(friday.pred_opt().unwrap()));
+    assert!(data
+        .apply(Action::ToggleRoutine { id, day: friday }, monday, None)
+        .is_err());
+    data.validate().unwrap();
+
+    let restored: Data = serde_json::from_str(&serde_json::to_string(&data).unwrap()).unwrap();
+    restored.validate().unwrap();
+    assert_eq!(restored.routines[0].done, data.routines[0].done);
+    assert_eq!(restored.routines[0].skipped, data.routines[0].skipped);
+    assert_eq!(restored.routines[0].until, data.routines[0].until);
+
+    data.apply(
+        Action::EndRoutine {
+            id,
+            day: monday.date_naive(),
+        },
+        monday,
+        None,
+    )
+    .unwrap();
+    assert!(data.routines.is_empty());
+}
+
+#[test]
+fn routine_actions_reject_invalid_schedules_and_dates() {
+    let monday = Local.with_ymd_and_hms(2026, 5, 11, 10, 0, 0).unwrap();
+    for weekdays in [vec![], vec![0], vec![1, 1], vec![8]] {
+        let mut data = Data::default();
+        assert!(data
+            .apply(
+                Action::AddRoutine {
+                    timing: TaskTiming::default(),
+                    title: "Ler".into(),
+                    start: monday.date_naive(),
+                    weekdays,
+                    category: None,
+                    steps: Vec::new(),
+                },
+                monday,
+                None
+            )
+            .is_err());
+    }
+    let mut data = Data::default();
+    data.apply(
+        Action::AddRoutine {
+            timing: TaskTiming::default(),
+            title: "Ler".into(),
+            start: monday.date_naive(),
+            weekdays: vec![1],
+            category: None,
+            steps: Vec::new(),
+        },
+        monday,
+        None,
+    )
+    .unwrap();
+    let id = data.routines[0].id;
+    assert!(data
+        .apply(
+            Action::ToggleRoutine {
+                id,
+                day: monday.date_naive() + Duration::days(1)
+            },
+            monday,
+            None
+        )
+        .is_err());
+    assert!(data
+        .apply(
+            Action::ToggleRoutine {
+                id: id + 1,
+                day: monday.date_naive()
+            },
+            monday,
+            None
+        )
+        .is_err());
+    assert!(serde_json::from_str::<Data>(r#"{"routines":[{"id":1,"title":"Ler","start":"2026-05-11","weekdays":[],"done":[],"skipped":[],"until":null}],"next_id":1}"#).unwrap().validate().is_err());
+    let legacy: Data = serde_json::from_str(r#"{"tasks":[{"id":1,"day":"2026-05-11","title":"Tarefa antiga","done":false}],"next_id":1}"#).unwrap();
+    assert!(legacy.routines.is_empty());
+    legacy.validate().unwrap();
+}
+
+#[test]
+fn task_steps_track_partial_completion_and_preserve_matching_steps_when_edited() {
+    let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+    let day = now.date_naive();
+    let tomorrow = day.succ_opt().unwrap();
+    let mut data = Data::default();
+    data.apply(
+        Action::Task {
+            day,
+            title: "Escovar os dentes".into(),
+            timing: TaskTiming::default(),
+            carry: false,
+            category: None,
+            steps: vec!["Escovar".into(), "Enxaguar".into(), "Fio dental".into()],
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    let id = data.tasks[0].id;
+
+    data.apply(Action::ToggleTaskStep { id, day, index: 0 }, now, None)
+        .unwrap();
+    assert_eq!(data.tasks[0].checked.get(&day), Some(&vec![0]));
+    assert!(!data.tasks[0].done);
+    let partial = serde_json::to_value(&data).unwrap();
+    assert!(data
+        .apply(
+            Action::ToggleTaskStep {
+                id,
+                day: tomorrow,
+                index: 1,
+            },
+            now,
+            None,
+        )
+        .is_err());
+    assert_eq!(serde_json::to_value(&data).unwrap(), partial);
+
+    data.apply(
+        Action::RenameTask {
+            id,
+            title: "Escovar os dentes".into(),
+            timing: TaskTiming::default(),
+            carry: false,
+            category: None,
+            steps: vec!["FIO DENTAL".into(), "Escovar".into(), "Enxaguar".into()],
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    assert_eq!(data.tasks[0].checked.get(&day), Some(&vec![1]));
+    data.apply(Action::ToggleTaskStep { id, day, index: 0 }, now, None)
+        .unwrap();
+    assert_eq!(data.tasks[0].checked.get(&day), Some(&vec![0, 1]));
+    data.apply(Action::ToggleTaskStep { id, day, index: 2 }, now, None)
+        .unwrap();
+    assert!(data.tasks[0].done);
+    assert!(data.tasks[0].checked.is_empty());
+
+    data.apply(Action::ToggleTaskStep { id, day, index: 1 }, now, None)
+        .unwrap();
+    assert!(!data.tasks[0].done);
+    assert_eq!(data.tasks[0].checked.get(&day), Some(&vec![0, 2]));
+    data.validate().unwrap();
+    let restored: Data = serde_json::from_str(&serde_json::to_string(&data).unwrap()).unwrap();
+    restored.validate().unwrap();
+    assert_eq!(restored.tasks[0].checked, data.tasks[0].checked);
+}
+
+#[test]
+fn completing_the_remaining_step_by_editing_a_task_keeps_completion_consistent() {
+    let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+    let day = now.date_naive();
+    let mut data = Data::default();
+    data.apply(
+        Action::Task {
+            day,
+            title: "Rotina".into(),
+            timing: TaskTiming::default(),
+            carry: false,
+            category: None,
+            steps: vec!["Feito".into(), "Pendente".into()],
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    let id = data.tasks[0].id;
+    data.apply(Action::ToggleTaskStep { id, day, index: 0 }, now, None)
+        .unwrap();
+    data.apply(
+        Action::RenameTask {
+            id,
+            title: "Rotina".into(),
+            timing: TaskTiming::default(),
+            carry: false,
+            category: None,
+            steps: vec!["Feito".into()],
+        },
+        now,
+        None,
+    )
+    .unwrap();
+
+    assert!(data.tasks[0].done);
+    assert!(data.tasks[0].checked.is_empty());
+    data.validate().unwrap();
+}
+
+#[test]
+fn routine_steps_are_tracked_per_occurrence_and_cleared_when_skipped() {
+    let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+    let day = now.date_naive();
+    let mut data = Data::default();
+    data.apply(
+        Action::AddRoutine {
+            timing: TaskTiming::default(),
+            title: "Higiene".into(),
+            start: day,
+            weekdays: vec![2],
+            category: None,
+            steps: vec!["Escovar".into(), "Fio dental".into()],
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    let id = data.routines[0].id;
+    data.apply(Action::ToggleRoutineStep { id, day, index: 0 }, now, None)
+        .unwrap();
+    assert_eq!(data.routines[0].checked.get(&day), Some(&vec![0]));
+    data.apply(Action::SkipRoutine { id, day }, now, None)
+        .unwrap();
+    assert!(data.routines[0].checked.is_empty());
+    assert!(data.routines[0].skipped.contains(&day));
+    data.apply(Action::SkipRoutine { id, day }, now, None)
+        .unwrap();
+
+    data.apply(Action::ToggleRoutineStep { id, day, index: 0 }, now, None)
+        .unwrap();
+    data.apply(Action::ToggleRoutineStep { id, day, index: 1 }, now, None)
+        .unwrap();
+    assert!(data.routines[0].done.contains(&day));
+    assert!(data.routines[0].checked.is_empty());
+    data.apply(Action::ToggleRoutineStep { id, day, index: 1 }, now, None)
+        .unwrap();
+    assert!(!data.routines[0].done.contains(&day));
+    assert_eq!(data.routines[0].checked.get(&day), Some(&vec![0]));
+    data.validate().unwrap();
+}
+
+#[test]
+fn categories_and_manual_order_cover_tasks_and_routines() {
+    let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+    let day = now.date_naive();
+    let mut data = Data::default();
+    data.apply(
+        Action::Category {
+            name: "Casa".into(),
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    data.apply(
+        Action::Category {
+            name: "Estudo".into(),
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    let home = data.categories[0].id;
+    let study = data.categories[1].id;
+    assert!(data
+        .apply(
+            Action::Category {
+                name: "CASA".into()
+            },
+            now,
+            None
+        )
+        .is_err());
+    data.apply(
+        Action::Task {
+            day,
+            title: "Lavar louça".into(),
+            timing: TaskTiming::default(),
+            carry: false,
+            category: Some(home),
+            steps: Vec::new(),
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    data.apply(
+        Action::AddRoutine {
+            timing: TaskTiming::default(),
+            title: "Ler".into(),
+            start: day,
+            weekdays: vec![2],
+            category: Some(study),
+            steps: Vec::new(),
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    data.apply(
+        Action::ReorderCategories {
+            ids: vec![study, home],
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    let task_id = data.tasks[0].id;
+    let routine_id = data.routines[0].id;
+    data.apply(
+        Action::ReorderTasks {
+            ids: vec![routine_id, task_id],
+            id: routine_id,
+            category: Some(home),
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    assert_eq!(data.task_order, vec![routine_id, task_id]);
+    assert_eq!(data.routines[0].category, Some(home));
+    assert!(data
+        .apply(
+            Action::ReorderTasks {
+                ids: vec![task_id, task_id],
+                id: task_id,
+                category: None,
+            },
+            now,
+            None,
+        )
+        .is_err());
+    assert!(data
+        .apply(Action::ReorderCategories { ids: vec![1, 1] }, now, None)
+        .is_err());
+
+    data.apply(
+        Action::Task {
+            day,
+            title: "Guardar compras".into(),
+            timing: TaskTiming::default(),
+            carry: false,
+            category: None,
+            steps: Vec::new(),
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    let extra_task_id = data.tasks[1].id;
+    assert_eq!(data.task_order, vec![routine_id, task_id, extra_task_id]);
+    data.apply(Action::DeleteCategory { id: home }, now, None)
+        .unwrap();
+    assert_eq!(data.tasks[0].category, None);
+    assert_eq!(data.routines[0].category, None);
+    data.apply(Action::DeleteTask { id: task_id }, now, None)
+        .unwrap();
+    assert_eq!(data.task_order, vec![routine_id, extra_task_id]);
+    data.validate().unwrap();
+
+    let imported: Data = serde_json::from_str(&serde_json::to_string(&data).unwrap()).unwrap();
+    imported.validate().unwrap();
+    assert_eq!(imported.task_order, data.task_order);
+    assert_eq!(imported.categories.len(), 1);
+}
+
+#[test]
+fn deleting_task_is_idempotent_and_keeps_other_tasks() {
+    let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+    let day = now.date_naive();
+    let mut data = Data::default();
+    for title in ["Revisar notas", "Ler capítulo"] {
+        data.apply(
+            Action::Task {
+                timing: TaskTiming::default(),
+                carry: false,
+                day,
+                title: title.into(),
+                category: None,
+                steps: Vec::new(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+    }
+    data.apply(Action::ToggleTask { day: None, id: 2 }, now, None)
+        .unwrap();
+
+    data.apply(Action::DeleteTask { id: 1 }, now, None).unwrap();
+    data.apply(Action::DeleteTask { id: 1 }, now, None).unwrap();
+
+    assert_eq!(data.tasks.len(), 1);
+    assert_eq!(data.tasks[0].id, 2);
+    assert_eq!(data.tasks[0].title, "Ler capítulo");
+    assert!(data.tasks[0].done);
+    data.validate().unwrap();
+}
