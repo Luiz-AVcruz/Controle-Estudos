@@ -24,6 +24,7 @@ import {
   firstOccurrence,
   localToday,
   parseDayLabel,
+  parseTaskTime,
   scheduledGoalWeek,
   sessionTime,
   shift,
@@ -33,7 +34,7 @@ import {
 import type { Data, Day, Session, Subject, DailyTask, TaskTiming } from './study';
 import './style.css';
 import './themes.css';
-import { TaskWeek, TaskFields, TaskOptions, TaskCaption } from './tasks';
+import { TaskWeek, TaskFields, TaskContent, TaskRows } from './tasks';
 
 const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url).href;
 
@@ -157,6 +158,7 @@ function App() {
   const dayHeading = useRef<HTMLHeadingElement>(null);
   const timerHeading = useRef<HTMLHeadingElement>(null);
   const exerciseHeading = useRef<HTMLHeadingElement>(null);
+  const taskFocus = useRef<HTMLElement>(null);
   const taskHeading = useRef<HTMLHeadingElement>(null);
   const sessionsHeading = useRef<HTMLHeadingElement>(null);
   const focusDay = useRef(false);
@@ -195,6 +197,14 @@ function App() {
   }, []);
 
   useLayoutEffect(() => {
+    if (!busy && taskFocus.current) {
+      const target = taskFocus.current;
+      taskFocus.current = null;
+      if (document.activeElement === document.body && target.isConnected) target.focus();
+    }
+  }, [busy]);
+
+  useLayoutEffect(() => {
     if ((view === 'plan' || view === 'tasks' || view === 'history') && focusDay.current) {
       focusDay.current = false;
       dayHeading.current?.focus();
@@ -228,6 +238,8 @@ function App() {
     const element = dialog.current;
     if (editor && element && !element.open) {
       element.showModal();
+      if (editor.kind === 'task' || editor.kind === 'rename_task' || editor.kind === 'edit_routine')
+        element.querySelector<HTMLInputElement>('[name="title"]')?.focus();
       if (editor.kind === 'goal')
         element.querySelector<HTMLInputElement>('[name="minutes"]:enabled, [name="goal-weekday"]:enabled')?.focus();
     }
@@ -391,7 +403,13 @@ function App() {
   async function saveEditor(form: HTMLFormElement) {
     if (!editor) return false;
     const title = get(form, 'title');
-    const timing = { time: get(form, 'time') || null, notify: get(form, 'notify') === 'on' };
+    const time = parseTaskTime(get(form, 'time'));
+    if (time === undefined) {
+      setError('Use um horário de 00:00 a 23:59 ou deixe o campo vazio.');
+      form.querySelector<HTMLInputElement>('[name="time"]')?.focus();
+      return false;
+    }
+    const timing = { time, notify: get(form, 'notify') === 'on' };
     const carry = get(form, 'carry') === '1';
     let action: Action;
     switch (editor.kind) {
@@ -540,27 +558,29 @@ function App() {
     return true;
   }
 
+  const pendingCount = tasks.filter((task) => !task.done).length;
   const taskList = (
-    <section className="desk-list" aria-labelledby="desk-tasks">
+    <section className="desk-list task-list" aria-labelledby="desk-tasks">
       <div className="between surface-head">
         <h3 id="desk-tasks" ref={taskHeading} tabIndex={-1}>
-          Afazeres{' '}
+          Afazeres
           {tasks.length > 0 && (
             <small className="task-count">
-              {tasks.filter((t) => t.done).length} de {tasks.length}
+              {pendingCount === 0 ? 'Tudo feito' : pendingCount === 1 ? '1 pendente' : pendingCount + ' pendentes'}
             </small>
           )}
         </h3>
         <button
           type="button"
-          className="text-action add-action"
+          className={view === 'tasks' ? 'primary add-action' : 'text-action add-action'}
           onClick={() => openEditor({ kind: 'task', day: selected })}
         >
           Novo afazer
         </button>
       </div>
       {!tasks.length && <p className="muted">Nenhum afazer planejado.</p>}
-      <PlannedItems
+      <TaskRows
+        key={selected}
         items={tasks}
         render={(task) => (
           <div className="planned-item" key={task.id}>
@@ -569,19 +589,23 @@ function App() {
                 type="checkbox"
                 checked={task.done}
                 disabled={!!task.completed_on && task.completed_on > selected}
-                onChange={() =>
+                onChange={(event) => {
+                  const input = event.currentTarget;
+                  if (input.matches(':focus-visible')) {
+                    const row = input.closest('.planned-item');
+                    const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+                    taskFocus.current =
+                      neighbor?.querySelector<HTMLElement>('input:not(:disabled),summary,button') ??
+                      taskHeading.current;
+                  }
                   void act(
                     task.weekdays
                       ? { type: 'toggle_routine', day: selected, id: task.id }
                       : { type: 'toggle_task', day: selected, id: task.id },
-                  )
-                }
+                  );
+                }}
               />
-              <span>
-                {task.timing?.time && <time className="task-hour">{task.timing.time}</time>}
-                <span className="item-title">{task.title}</span>
-                <TaskCaption task={task} day={selected} />
-              </span>
+              <TaskContent task={task} day={selected} />
             </label>
             {task.weekdays ? (
               <ItemActions
@@ -1169,7 +1193,13 @@ function App() {
         aria-describedby={editor?.kind === 'confirm_study_day' ? 'study-day-explanation' : undefined}
         onClose={() => {
           if (editor?.kind === 'finish_note') timerHeading.current?.focus();
-          if (editor?.kind === 'goal') setError('');
+          if (
+            editor?.kind === 'goal' ||
+            editor?.kind === 'task' ||
+            editor?.kind === 'rename_task' ||
+            editor?.kind === 'edit_routine'
+          )
+            setError('');
           setEditor(undefined);
         }}
         onCancel={(event) => {
@@ -1226,7 +1256,15 @@ function App() {
                     }
                   : undefined
               }
-              onChange={editor.kind === 'goal' && error ? () => setError('') : undefined}
+              onChange={
+                (editor.kind === 'goal' ||
+                  editor.kind === 'task' ||
+                  editor.kind === 'rename_task' ||
+                  editor.kind === 'edit_routine') &&
+                error
+                  ? () => setError('')
+                  : undefined
+              }
             >
               {editor.kind === 'confirm_study_day' ? (
                 <p id="study-day-explanation">
@@ -1285,16 +1323,7 @@ function App() {
               ) : editor.kind === 'delete_task' || editor.kind === 'delete_exercise' ? (
                 <p>“{editor.title}” será excluído.</p>
               ) : editor.kind === 'rename_task' || editor.kind === 'edit_routine' ? (
-                <>
-                  <label>
-                    Nome
-                    <input name="title" maxLength={160} defaultValue={editor.task.title} required />
-                  </label>
-                  {editor.kind === 'edit_routine' && (
-                    <p className="muted">As mudanças valem para todas as ocorrências.</p>
-                  )}
-                  <TaskOptions once={editor.kind === 'rename_task'} task={editor.task} />
-                </>
+                <TaskFields task={editor.task} day={editor.task.day} />
               ) : editor.kind === 'rename_exercise' ? (
                 <>
                   <label>
@@ -1463,7 +1492,9 @@ function App() {
                             ? 'Registrar'
                             : editor.kind === 'goal'
                               ? 'Salvar meta'
-                              : 'Salvar'}
+                              : editor.kind === 'task'
+                                ? 'Adicionar'
+                                : 'Salvar'}
                   </button>
                 </div>
               )}

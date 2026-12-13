@@ -907,6 +907,9 @@ summary:hover {
   border-radius: 6px;
   padding: 0.25rem;
 }
+.item-options[data-above] {
+  bottom: 100%;
+}
 .item-options button {
   border-color: transparent;
   text-align: start;

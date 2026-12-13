@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { MAX_DAY, MIN_DAY, dayLabel, fullDayLabel, shift, startOfWeek, tasksOn } from './study';
+import { useState, type ReactNode } from 'react';
+import { MAX_DAY, MIN_DAY, dayLabel, fullDayLabel, parseTaskTime, shift, startOfWeek, tasksOn } from './study';
 import type { Day, Data, DailyTask } from './study';
 import './tasks.css';
 
@@ -11,118 +11,176 @@ export function repeatLabel(weekdays: number[]) {
   return weekdays.map((n) => days[n - 1].slice(0, 3)).join(' · ');
 }
 
-export function TaskOptions({ task, once }: { task?: DailyTask; once: boolean }) {
-  const [time, setTime] = useState(task?.timing?.time ?? '');
-  const [notify, setNotify] = useState(task?.timing?.notify ?? false);
-  const [carry, setCarry] = useState(task?.carry ?? false);
+export function TaskRows({ items, render }: { items: DailyTask[]; render: (task: DailyTask) => ReactNode }) {
+  const pending = items.filter((item) => !item.done);
+  const done = items.filter((item) => item.done);
   return (
     <>
-      {once && !task?.done && !task?.completed_on && (
-        <fieldset className="goal-scopes">
-          <legend>Se ficar pendente</legend>
-          <div className="goal-scope-options task-carry">
-            {['Só nesta data', 'Manter até concluir'].map((label, i) => (
-              <label className="goal-choice" key={label}>
-                <input
-                  type="radio"
-                  name="carry"
-                  value={String(i)}
-                  checked={carry === Boolean(i)}
-                  onChange={() => setCarry(Boolean(i))}
-                />
-                <span>{label}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
-      <div className="task-timing">
-        <label>
-          Horário (opcional)
-          <input
-            type="time"
-            name="time"
-            value={time}
-            onChange={(e) => {
-              setTime(e.target.value);
-              if (!e.target.value) setNotify(false);
-            }}
-          />
-        </label>
-        <label className="task-alert">
-          <input
-            type="checkbox"
-            name="notify"
-            checked={notify}
-            disabled={!time}
-            onChange={(e) => setNotify(e.target.checked)}
-          />
-          Notificar no horário
-        </label>
-      </div>
-      {notify && (
-        <p className="muted">
-          {once && carry ? 'Aviso diário até concluir. ' : ''}No Linux, mantenha o Horas aberto ou na bandeja.
-        </p>
+      {pending.map(render)}
+      {done.length > 0 && (
+        <details className="task-completed" open>
+          <summary>Concluídos ({done.length})</summary>
+          {done.map(render)}
+        </details>
       )}
     </>
   );
 }
 
-export function TaskCaption({ task, day }: { task: DailyTask; day: Day }) {
-  const repeat = task.weekdays
-    ? repeatLabel(task.weekdays)
-    : task.carry
-      ? task.day === day
-        ? 'Até concluir'
-        : 'Desde ' + dayLabel(task.day)
-      : '';
-  const status = task.completed_on && day < task.completed_on ? 'Concluído em ' + dayLabel(task.completed_on) : repeat;
-  const caption = [task.timing?.notify ? 'Com aviso' : '', status].filter(Boolean).join(' · ');
-  return caption ? <small className="muted">{caption}</small> : null;
+function Bell() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 10a6 6 0 0 1 12 0c0 4 2 5 2 7H4c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v2" />
+    </svg>
+  );
 }
 
-export function TaskFields({ day, initial }: { day: Day; initial?: string }) {
+export function TaskContent({ task, day }: { task: DailyTask; day: Day }) {
+  const carried = task.carry && task.day < day;
+  const completedLater = task.completed_on && day < task.completed_on ? task.completed_on : undefined;
+  const status = completedLater
+    ? 'Concluído em ' + dayLabel(completedLater)
+    : task.weekdays
+      ? repeatLabel(task.weekdays)
+      : carried
+        ? 'Desde ' + dayLabel(task.day)
+        : task.carry
+          ? 'Até concluir'
+          : '';
+  return (
+    <span className="task-content">
+      <span className="item-title">{task.title}</span>
+      {status && (
+        <small className="task-status" data-carried={(carried && !task.done && !completedLater) || undefined}>
+          {status}
+        </small>
+      )}
+      {task.timing?.time && (
+        <span className="task-hour">
+          {task.timing.notify && (
+            <span className="task-bell" title="Notificação ativada">
+              <Bell />
+              <span className="sr-only">Notificação às </span>
+            </span>
+          )}
+          <time>{task.timing.time}</time>
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function TaskFields({ day, initial, task }: { day: Day; initial?: string; task?: DailyTask }) {
   const [frequency, setFrequency] = useState('once');
+  const [time, setTime] = useState(task?.timing?.time ?? '');
+  const [notify, setNotify] = useState(task?.timing?.notify ?? false);
+  const [carry, setCarry] = useState(task?.carry ?? false);
+  const once = task ? !task.weekdays : frequency === 'once';
+  const validTime = parseTaskTime(time);
   return (
     <>
       <label>
         Nome
-        <input name="title" maxLength={160} defaultValue={initial} required />
+        <input name="title" maxLength={160} defaultValue={task?.title ?? initial} required />
       </label>
-      <fieldset className="goal-scopes">
-        <legend>Repetição</legend>
-        <div className="goal-scope-options">
-          {Object.entries({ once: 'Uma vez', daily: 'Todos os dias', weekly: 'Semanal' }).map(([value, label]) => (
-            <label key={value} className="goal-choice">
-              <input
-                type="radio"
-                name="frequency"
-                value={value}
-                checked={frequency === value}
-                onChange={() => setFrequency(value)}
-              />
-              <span>{label}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <fieldset className="goal-scopes" hidden={frequency !== 'weekly'} disabled={frequency !== 'weekly'}>
-        <legend>Dias da semana</legend>
-        <div className="task-days">
-          {days.map((name, i) => (
-            <label className="goal-choice" key={name}>
-              <input name="weekday" type="checkbox" value={i + 1} aria-label={name} />
-              <span>{name.slice(0, 3)}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <label>
-        {frequency === 'once' ? 'Data' : 'A partir de'}
-        <input name="destination" defaultValue={dayLabel(day)} maxLength={10} placeholder="DD/MM/AAAA" required />
-      </label>
-      <TaskOptions once={frequency === 'once'} />
+      <div className="task-schedule">
+        {!task && (
+          <label>
+            {once ? 'Data' : 'A partir de'}
+            <input name="destination" defaultValue={dayLabel(day)} maxLength={10} placeholder="DD/MM/AAAA" required />
+          </label>
+        )}
+        <label>
+          Horário
+          <input
+            name="time"
+            inputMode="numeric"
+            placeholder="Sem horário"
+            aria-label="Horário opcional, por exemplo 08:30"
+            value={time}
+            onChange={(event) => {
+              setTime(event.target.value);
+              if (!event.target.value) setNotify(false);
+            }}
+            onBlur={() => {
+              if (validTime) setTime(validTime);
+            }}
+          />
+        </label>
+        <label className="task-option">
+          <input
+            type="checkbox"
+            name="notify"
+            checked={notify && !!validTime}
+            disabled={!validTime}
+            onChange={(e) => setNotify(e.target.checked)}
+          />
+          <Bell /> Notificar
+        </label>
+      </div>
+      {notify && validTime && <p className="task-hint muted">No Linux, mantenha o Horas aberto ou na bandeja.</p>}
+      {!task && (
+        <>
+          <fieldset className="goal-scopes">
+            <legend>Repetição</legend>
+            <div className="goal-scope-options">
+              {Object.entries({ once: 'Uma vez', daily: 'Todos os dias', weekly: 'Semanal' }).map(([value, label]) => (
+                <label key={value} className="goal-choice">
+                  <input
+                    type="radio"
+                    name="frequency"
+                    value={value}
+                    checked={frequency === value}
+                    onChange={() => setFrequency(value)}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="goal-scopes" hidden={frequency !== 'weekly'} disabled={frequency !== 'weekly'}>
+            <legend>Dias da semana</legend>
+            <div className="task-days">
+              {days.map((name, i) => (
+                <label className="goal-choice" key={name}>
+                  <input name="weekday" type="checkbox" value={i + 1} aria-label={name} />
+                  <span>{name.slice(0, 3)}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </>
+      )}
+      {task?.weekdays && (
+        <p className="muted">
+          <strong>{repeatLabel(task.weekdays)}.</strong> As mudanças valem para todas as ocorrências.
+        </p>
+      )}
+      {once && !task?.done && !task?.completed_on && (
+        <label className="task-option task-keep">
+          <input type="checkbox" name="carry" value="1" checked={carry} onChange={(e) => setCarry(e.target.checked)} />
+          <span>
+            Manter até concluir
+            <small>
+              {carry
+                ? notify && validTime
+                  ? 'Reaparece com aviso todos os dias até a conclusão.'
+                  : 'Reaparece nos próximos dias enquanto estiver pendente.'
+                : 'Desmarcado, o afazer fica só na data escolhida.'}
+            </small>
+          </span>
+        </label>
+      )}
     </>
   );
 }
@@ -155,9 +213,11 @@ export function TaskWeek({
             aria-label={fullDayLabel(date) + ', ' + done + ' de ' + items.length + ' afazeres concluídos'}
             onClick={() => select(date)}
           >
-            <span>{name.slice(0, 3)}</span>
-            <strong>{Number(date.slice(-2))}</strong>
-            <span>{items.length ? done + '/' + items.length : '–'}</span>
+            <span className="task-date">
+              <span>{today === date ? 'Hoje' : name.slice(0, 3)}</span>
+              <strong>{Number(date.slice(-2))}</strong>
+            </span>
+            <span className="task-total">{items.length ? done + '/' + items.length : '–'}</span>
           </button>
         );
       })}

@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 export function PlannedItems<T extends { done: unknown }>({
@@ -31,6 +31,30 @@ export function ItemActions({
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
 
+  const [open, setOpen] = useState(false);
+  const options = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const root = menu.current;
+    const list = options.current;
+    if (!open || !root || !list) return;
+    const position = () => {
+      const { top, bottom } = root.getBoundingClientRect();
+      const below = window.innerHeight - bottom;
+      list.toggleAttribute('data-above', below < list.offsetHeight + 6 && top > below);
+    };
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.contains(event.target)) root.open = false;
+    };
+    position();
+    window.addEventListener('resize', position);
+    document.addEventListener('pointerdown', dismiss);
+    return () => {
+      window.removeEventListener('resize', position);
+      document.removeEventListener('pointerdown', dismiss);
+    };
+  }, [open]);
+
   function close() {
     if (menu.current) menu.current.open = false;
     trigger.current?.focus();
@@ -40,6 +64,7 @@ export function ItemActions({
     <details
       className="item-menu"
       ref={menu}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
       onBlur={(event) => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
       }}
@@ -53,7 +78,7 @@ export function ItemActions({
       <summary className="item-trigger" aria-label={`Opções para ${title}`} title="Opções" ref={trigger}>
         <span aria-hidden="true">···</span>
       </summary>
-      <div className="item-options" role="group" aria-label={`Ações para ${title}`}>
+      <div ref={options} className="item-options" role="group" aria-label={`Ações para ${title}`}>
         {(
           [
             ['Editar', rename],

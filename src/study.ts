@@ -129,6 +129,14 @@ export function fullDayLabel(day: Day) {
   return `${label[0].toUpperCase()}${label.slice(1)} de ${day.slice(0, 4)}`;
 }
 
+export function parseTaskTime(value: string): string | null | undefined {
+  const text = value.trim();
+  if (!text) return null;
+  const match = /^(\d{1,2}):?(\d{2})$/.exec(text);
+  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return;
+  return match[1].padStart(2, '0') + ':' + match[2];
+}
+
 export function parseDayLabel(value: string): Day | undefined {
   const parts = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim());
   if (!parts) return;

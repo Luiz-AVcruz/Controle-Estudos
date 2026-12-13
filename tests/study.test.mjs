@@ -10,6 +10,7 @@ import {
   dayStudy,
   firstOccurrence,
   parseDayLabel,
+  parseTaskTime,
   periodBuckets,
   periodRange,
   scheduledGoalWeek,
@@ -485,4 +486,13 @@ test('pontual fica no dia original ou acompanha os dias até a conclusão', () =
   assert.equal(tasksOn(closed, day, today)[0].done, false);
   assert.equal(tasksOn(closed, '2026-12-12', today)[0].done, true);
   assert.deepEqual(tasksOn(closed, today, today), []);
+});
+
+test('horário do afazer aceita digitação com ou sem dois-pontos e distingue vazio de inválido', () => {
+  assert.equal(parseTaskTime(''), null);
+  assert.equal(parseTaskTime('0000'), '00:00');
+  assert.equal(parseTaskTime('905'), '09:05');
+  assert.equal(parseTaskTime('9:05'), '09:05');
+  assert.equal(parseTaskTime('23:59'), '23:59');
+  for (const bad of ['9', '9:5', '12:', '12:60', '24:00', '12345', '9a45']) assert.equal(parseTaskTime(bad), undefined);
 });
