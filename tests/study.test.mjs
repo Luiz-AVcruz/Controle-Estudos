@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   calendarActivity,
+  categoryOrder,
+  categoryLayout,
+  STUDY_GROUP,
+  UNASSIGNED_GROUP,
   calendarWeeks,
   dailyGoal,
   dailyGoalLabel,
@@ -568,4 +572,17 @@ test('afazeres de estudo acompanham o tempo ao vivo, a data creditada e a conclu
   );
   assert.equal(dayStudy({ ...data, goal_completions: [] }, day, 0).goalTasks[2].done, false);
   assert.equal(dayStudy({ ...data, daily_goal_overrides: [{ day, minutes: 0 }] }, day, 0).goalTasks.length, 2);
+});
+
+test('mover categorias respeita a posição das metas em dias sem estudo', () => {
+  const data = { categories: [{ id: 4 }, { id: 7 }] };
+  const initial = categoryOrder(data);
+  assert.deepEqual(initial, [STUDY_GROUP, 4, 7, UNASSIGNED_GROUP]);
+  const moved = moveId(initial, STUDY_GROUP, 4, true);
+  const layout = categoryLayout(data, moved);
+  assert.deepEqual(layout, { ids: [4, 7], slots: [1, 3] });
+  const saved = { ...data, category_slots: layout.slots };
+  assert.deepEqual(categoryOrder(saved), moved);
+  const hidden = categoryLayout(saved, [UNASSIGNED_GROUP, 7, 4]);
+  assert.deepEqual(hidden, { ids: [7, 4], slots: [1, 0] });
 });

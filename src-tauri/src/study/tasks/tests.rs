@@ -423,6 +423,7 @@ fn categories_and_manual_order_cover_tasks_and_routines() {
     data.apply(
         Action::ReorderCategories {
             ids: vec![study, home],
+            slots: Some([2, 1]),
         },
         now,
         None,
@@ -442,6 +443,7 @@ fn categories_and_manual_order_cover_tasks_and_routines() {
     .unwrap();
     assert_eq!(data.task_order, vec![routine_id, task_id]);
     assert_eq!(data.routines[0].category, Some(home));
+    assert_eq!(data.category_slots, Some([2, 1]));
     assert!(data
         .apply(
             Action::ReorderTasks {
@@ -454,7 +456,14 @@ fn categories_and_manual_order_cover_tasks_and_routines() {
         )
         .is_err());
     assert!(data
-        .apply(Action::ReorderCategories { ids: vec![1, 1] }, now, None)
+        .apply(
+            Action::ReorderCategories {
+                ids: vec![1, 1],
+                slots: None
+            },
+            now,
+            None
+        )
         .is_err());
 
     data.apply(
@@ -474,6 +483,7 @@ fn categories_and_manual_order_cover_tasks_and_routines() {
     assert_eq!(data.task_order, vec![routine_id, task_id, extra_task_id]);
     data.apply(Action::DeleteCategory { id: home }, now, None)
         .unwrap();
+    assert_eq!(data.category_slots, Some([2, 1]));
     assert_eq!(data.tasks[0].category, None);
     assert_eq!(data.routines[0].category, None);
     data.apply(Action::DeleteTask { id: task_id }, now, None)
@@ -485,6 +495,16 @@ fn categories_and_manual_order_cover_tasks_and_routines() {
     imported.validate().unwrap();
     assert_eq!(imported.task_order, data.task_order);
     assert_eq!(imported.categories.len(), 1);
+    assert_eq!(imported.category_slots, data.category_slots);
+    data.apply(
+        Action::Category {
+            name: "Nova".into(),
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    assert!(data.validate().is_ok());
 }
 
 #[test]
@@ -613,4 +633,67 @@ fn carried_steps_only_notify_while_pending_and_reject_invalid_schedules() {
         .unwrap()
         .validate()
         .is_err());
+}
+
+#[test]
+fn category_slots_are_backward_compatible_and_validated() {
+    let legacy: Data =
+        serde_json::from_str(r#"{"categories":[{"id":1,"name":"Casa"}],"next_id":1}"#).unwrap();
+    assert_eq!(legacy.category_slots, None);
+    legacy.validate().unwrap();
+    let mut data = legacy;
+    data.apply(
+        Action::ReorderCategories {
+            ids: vec![1],
+            slots: Some([0, 0]),
+        },
+        Local::now(),
+        None,
+    )
+    .unwrap_err();
+}
+
+#[test]
+fn removing_one_category_keeps_adjacent_special_sections_distinct() {
+    for slots in [[0, 1], [1, 0], [0, 2], [2, 0], [1, 2], [2, 1]] {
+        let mut data = Data::default();
+        let now = Local::now();
+        data.apply(
+            Action::Category {
+                name: "Casa".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        let id = data.categories[0].id;
+        data.apply(
+            Action::ReorderCategories {
+                ids: vec![id],
+                slots: Some(slots),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        data.apply(Action::DeleteCategory { id }, now, None)
+            .unwrap();
+        data.validate().unwrap();
+        let [goals, uncategorized] = data.category_slots.unwrap();
+        assert_ne!(goals, uncategorized);
+        assert_eq!(goals < uncategorized, slots[0] < slots[1]);
+        data.apply(
+            Action::Category {
+                name: "Nova".into(),
+            },
+            now,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            data.category_slots,
+            Some(if goals == 0 { [0, 2] } else { [1, 0] })
+        );
+        data.validate().unwrap();
+    }
 }

@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
+  categoryOrder,
+  STUDY_GROUP,
+  UNASSIGNED_GROUP,
   MAX_DAY,
   MIN_DAY,
   dayLabel,
@@ -11,7 +14,7 @@ import {
   studyProgress,
   duration,
 } from './study';
-import type { Day, Data, GoalTask, DailyTask, Category, TaskStep, TaskTiming } from './study';
+import type { Category, Day, Data, GoalTask, DailyTask, TaskStep, TaskTiming } from './study';
 import { Grip } from './task-order';
 import { ItemActions } from './planned-items';
 import type { TaskEditor, TaskToggle, OrganizationAction } from './task-form';
@@ -61,9 +64,12 @@ export function TaskList({
   const goalsDone = goalTasks.filter((goal) => goal.done).length;
   const pendingCount = pending.length + goalTasks.length - goalsDone;
   const showGoals = goalTasks.length > 0;
-  const goalsKey = 'horas.study-goals';
   const categories = data.categories ?? [];
-  const categoryIds = categories.map((c) => c.id);
+  const categoryIds = categoryOrder(data).filter((id) => {
+    if (id === STUDY_GROUP) return showGoals;
+    if (id === UNASSIGNED_GROUP) return categories.length > 0 || (showGoals && pending.length > 0);
+    return true;
+  });
   function render(task: DailyTask, neighbors: number[]) {
     const steps = task.steps ?? [];
     const locked = !!task.completed_on && task.completed_on > selected;
@@ -170,34 +176,73 @@ export function TaskList({
     );
   }
 
-  function section(category: Category | null) {
-    const group = category?.id ?? null;
-    const items = pending.filter((item) => (item.category ?? null) === group);
-    const ids = items.map((t) => t.id);
-    const label = category?.name ?? (categories.length ? 'Sem categoria' : 'Outros afazeres');
-    const key = 'horas.category.' + (group ?? 'none');
+  function renderGoal({ subject, title, target, studied, done }: GoalTask) {
+    const timed = studied >= target;
     return (
-      <div data-group={group ?? 0} key={key} className="task-group">
+      <div key={subject ?? 'day'} className="planned-item">
+        <label
+          className="check"
+          title={
+            timed
+              ? 'Meta cumprida pelo tempo registrado'
+              : done
+                ? 'Desfazer conclusão manual'
+                : 'Marcar como cumprida sem adicionar tempo'
+          }
+        >
+          <input
+            type="checkbox"
+            checked={done}
+            disabled={timed}
+            onChange={(event) =>
+              void act({ type: 'set_goal_completion', day: selected, subject, done: event.target.checked })
+            }
+          />
+          <span className="goal-task-copy">
+            <span className="item-title">{title}</span>
+            {done && <small className="muted">{timed ? 'Cumprida por tempo' : 'Cumprida manualmente'}</small>}
+          </span>
+          <span className="goal-task-time figures">
+            {duration(studied)} de {duration(target)}
+          </span>
+        </label>
+      </div>
+    );
+  }
+
+  function section(id: number) {
+    const study = id === STUDY_GROUP;
+    const category = categories.find((c) => c.id === id);
+    const group = category?.id ?? null;
+    const items = study ? [] : pending.filter((item) => (item.category ?? null) === group);
+    const ids = items.map((t) => t.id);
+    const label = study
+      ? 'Metas de estudo'
+      : (category?.name ?? (categories.length ? 'Sem categoria' : 'Outros afazeres'));
+    const key = study ? 'horas.study-goals' : 'horas.category.' + (group ?? 'none');
+    const expanded = !folded.has(key);
+    return (
+      <div
+        data-section={id}
+        data-group={study ? undefined : (group ?? 0)}
+        key={key}
+        className={study ? 'task-group study-goal-group' : 'task-group'}
+      >
         <div className="group-header">
-          {category && categories.length > 1 && (
-            <Grip
-              data={data}
-              kind="category"
-              group={group}
-              id={category.id}
-              name={label}
-              neighbors={categoryIds}
-              act={act}
-            />
-          )}
-          <button
-            type="button"
-            className="group-toggle"
-            aria-expanded={!folded.has(key)}
-            onClick={() => toggleGroup(key)}
-          >
-            <span>{label}</span> <small>{items.length}</small>
-          </button>
+          <Grip
+            data={data}
+            kind="category"
+            group={group}
+            id={id}
+            name={label}
+            neighbors={categoryIds}
+            act={act}
+            header={{
+              expanded,
+              toggle: () => toggleGroup(key),
+              count: study ? goalsDone + ' de ' + goalTasks.length : items.length,
+            }}
+          />
           {category && (
             <ItemActions
               title={label}
@@ -207,7 +252,7 @@ export function TaskList({
             />
           )}
         </div>
-        {!folded.has(key) && items.map((task) => render(task, ids))}
+        {expanded && (study ? goalTasks.map(renderGoal) : items.map((task) => render(task, ids)))}
       </div>
     );
   }
@@ -254,62 +299,11 @@ export function TaskList({
           </button>
         </div>
       </div>
-      {showGoals && (
-        <div className="task-group study-goal-group">
-          <div className="group-header">
-            <button
-              type="button"
-              className="group-toggle"
-              aria-expanded={!folded.has(goalsKey)}
-              onClick={() => toggleGroup(goalsKey)}
-            >
-              <span>Metas de estudo</span>
-              <small>
-                {goalsDone} de {goalTasks.length}
-              </small>
-            </button>
-          </div>
-          {!folded.has(goalsKey) &&
-            goalTasks.map(({ subject, title, target, studied, done }) => {
-              const timed = studied >= target;
-              return (
-                <div key={subject ?? 'day'} className="planned-item">
-                  <label
-                    className="check"
-                    title={
-                      timed
-                        ? 'Meta cumprida pelo tempo registrado'
-                        : done
-                          ? 'Desfazer conclusão manual'
-                          : 'Marcar como cumprida sem adicionar tempo'
-                    }
-                  >
-                    <input
-                      type="checkbox"
-                      checked={done}
-                      disabled={timed}
-                      onChange={(event) =>
-                        void act({ type: 'set_goal_completion', day: selected, subject, done: event.target.checked })
-                      }
-                    />
-                    <span className="goal-task-copy">
-                      <span className="item-title">{title}</span>
-                      {done && <small className="muted">{timed ? 'Cumprida por tempo' : 'Cumprida manualmente'}</small>}
-                    </span>
-                    <span className="goal-task-time figures">
-                      {duration(studied)} de {duration(target)}
-                    </span>
-                  </label>
-                </div>
-              );
-            })}
-        </div>
-      )}
       {!showGoals && !tasks.length && !categories.length && <p className="muted">Nenhum afazer planejado.</p>}
-      {categories.map(section)}
-      {categories.length > 0 || (showGoals && pending.length > 0)
-        ? section(null)
-        : pending.length > 0 && <div data-group={0}>{pending.map((task) => render(task, pendingIds))}</div>}
+      {categoryIds.map(section)}
+      {!categoryIds.length && pending.length > 0 && (
+        <div data-group={0}>{pending.map((task) => render(task, pendingIds))}</div>
+      )}
       {done.length > 0 && (
         <details className="task-completed" open>
           <summary>Concluídos ({done.length})</summary>

@@ -253,6 +253,12 @@ fn remap_checked(
         .collect()
 }
 
+fn valid_category_slots(slots: Option<[usize; 2]>, count: usize) -> bool {
+    slots.is_none_or(|[goals, unassigned]| {
+        goals != unassigned && goals < count + 2 && unassigned < count + 2
+    })
+}
+
 pub(super) fn validate_collection(data: &Data) -> bool {
     let category_names = data
         .categories
@@ -267,7 +273,8 @@ pub(super) fn validate_collection(data: &Data) -> bool {
         .collect::<Vec<_>>();
     let ordered = data.task_order.iter().copied().collect::<HashSet<_>>();
 
-    category_names.len() == data.categories.len()
+    valid_category_slots(data.category_slots, data.categories.len())
+        && category_names.len() == data.categories.len()
         && data
             .categories
             .iter()
@@ -631,6 +638,12 @@ impl Data {
                 }
                 let id = self.id()?;
                 self.categories.push(TaskCategory { id, name });
+                if let Some(slots) = &mut self.category_slots {
+                    // Keep the unassigned section last when it was already last.
+                    if slots[1] == self.categories.len() {
+                        slots[1] += 1;
+                    }
+                }
                 Ok(())
             }
             Action::RenameCategory { id, name } => {
@@ -649,7 +662,29 @@ impl Data {
                 Ok(())
             }
             Action::DeleteCategory { id } => {
-                self.categories.retain(|category| category.id != id);
+                let Some(index) = self
+                    .categories
+                    .iter()
+                    .position(|category| category.id == id)
+                else {
+                    return Ok(());
+                };
+                self.categories.remove(index);
+                if let Some(slots) = &mut self.category_slots {
+                    let mut visual_index = index;
+                    let mut reserved = *slots;
+                    reserved.sort_unstable();
+                    for position in reserved {
+                        if position <= visual_index {
+                            visual_index += 1;
+                        }
+                    }
+                    for slot in slots {
+                        if *slot > visual_index {
+                            *slot -= 1;
+                        }
+                    }
+                }
                 for task in &mut self.tasks {
                     if task.category == Some(id) {
                         task.category = None;
@@ -662,7 +697,7 @@ impl Data {
                 }
                 Ok(())
             }
-            Action::ReorderCategories { ids } => {
+            Action::ReorderCategories { ids, slots } => {
                 let expected = self
                     .categories
                     .iter()
@@ -675,6 +710,9 @@ impl Data {
                 {
                     return Err("A ordem das categorias está inválida.".into());
                 }
+                if !valid_category_slots(slots, ids.len()) {
+                    return Err("A posição dos afazeres está inválida.".into());
+                }
                 let mut reordered = Vec::with_capacity(ids.len());
                 for id in ids {
                     let index = self
@@ -685,6 +723,7 @@ impl Data {
                     reordered.push(self.categories[index].clone());
                 }
                 self.categories = reordered;
+                self.category_slots = slots;
                 Ok(())
             }
             Action::ReorderTasks { ids, id, category } => {

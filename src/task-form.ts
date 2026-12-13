@@ -19,7 +19,7 @@ export type OrganizationAction =
   | { type: 'category'; name: string }
   | { type: 'rename_category'; id: number; name: string }
   | { type: 'delete_category'; id: number }
-  | { type: 'reorder_categories'; ids: number[] }
+  | { type: 'reorder_categories'; ids: number[]; slots: [number, number] }
   | { type: 'reorder_tasks'; ids: number[]; id: number; category: number | null };
 export type TaskToggle =
   | { type: 'set_goal_completion'; day: Day; subject: number | null; done: boolean }

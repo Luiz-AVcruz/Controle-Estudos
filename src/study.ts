@@ -35,6 +35,7 @@ export type Data = {
   exercises: Exercise[];
   planned: { day: Day; exercise: number }[];
   categories?: Category[];
+  category_slots?: [number, number] | null;
   task_order?: number[];
   routines?: (TaskDetails & {
     timing?: TaskTiming;
@@ -311,6 +312,29 @@ export function tasksOn(data: Data, day: Day, today = localToday()): DailyTask[]
 
 function byTime(a: { timing?: TaskTiming }, b: { timing?: TaskTiming }) {
   return (a.timing?.time ?? '24:00').localeCompare(b.timing?.time ?? '24:00');
+}
+
+// These two sections have no record in the task category table.
+export const STUDY_GROUP = -1;
+export const UNASSIGNED_GROUP = -2;
+
+export function categoryOrder(data: Data) {
+  const categories = data.categories ?? [];
+  const [study, unassigned] = data.category_slots ?? [0, categories.length + 1];
+  let next = 0;
+  return Array.from({ length: categories.length + 2 }, (_, position) => {
+    if (position === study) return STUDY_GROUP;
+    if (position === unassigned) return UNASSIGNED_GROUP;
+    return categories[next++].id;
+  });
+}
+
+export function categoryLayout(data: Data, visible: number[]) {
+  // Keep the slot of a section hidden on the selected date.
+  let next = 0;
+  const order = categoryOrder(data).map((id) => (visible.includes(id) ? visible[next++] : id));
+  const slots: [number, number] = [order.indexOf(STUDY_GROUP), order.indexOf(UNASSIGNED_GROUP)];
+  return { ids: order.filter((id) => id > 0), slots };
 }
 
 export function taskOrder(data: Data) {

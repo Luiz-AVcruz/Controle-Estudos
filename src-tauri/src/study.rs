@@ -25,6 +25,7 @@ pub struct Data {
     routines: Vec<Routine>,
     categories: Vec<tasks::TaskCategory>,
     task_order: Vec<Id>,
+    category_slots: Option<[usize; 2]>,
     sessions: Vec<Session>,
     pub active: Option<Active>,
 }
@@ -197,6 +198,8 @@ pub enum Action {
     },
     ReorderCategories {
         ids: Vec<Id>,
+        #[serde(default)]
+        slots: Option<[usize; 2]>,
     },
     ReorderTasks {
         ids: Vec<Id>,
