@@ -361,7 +361,7 @@ fn escape_markup(value: &str) -> String {
 fn send_due_tasks(
     state: &PreferencesState,
     now: DateTime<Local>,
-    tasks: Vec<(u64, String)>,
+    tasks: Vec<(String, String)>,
     mut send: impl FnMut(String) -> Result<()>,
 ) -> Result<()> {
     let day = now.date_naive();
@@ -370,8 +370,8 @@ fn send_due_tasks(
         let file = state.0.lock().map_err(|_| "Configurações indisponíveis.")?;
         tasks
             .into_iter()
-            .filter(|(id, _)| {
-                let key = format!("{id}:{time}");
+            .filter(|(source, _)| {
+                let key = format!("{source}:{time}");
                 file.saved
                     .delivered_tasks
                     .get(&key)
@@ -380,7 +380,7 @@ fn send_due_tasks(
             .collect::<Vec<_>>()
     };
     let mut failure = None;
-    for (id, title) in pending {
+    for (source, title) in pending {
         if let Err(error) = send(title) {
             failure = Some(error);
             continue;
@@ -389,7 +389,7 @@ fn send_due_tasks(
         file.saved.delivered_tasks.retain(|_, date| *date >= day);
         file.saved
             .delivered_tasks
-            .insert(format!("{id}:{time}"), day);
+            .insert(format!("{source}:{time}"), day);
         if let Err(error) = write(&file.path, &file.saved) {
             failure = Some(error);
         }
@@ -519,8 +519,8 @@ mod tests {
             .single()
             .unwrap();
         let tasks = vec![
-            (1, "Ler capítulo".to_owned()),
-            (2, "Tarefa <importante>".to_owned()),
+            ("1".to_owned(), "Ler capítulo".to_owned()),
+            ("2".to_owned(), "Tarefa <importante>".to_owned()),
         ];
         let mut received = Vec::new();
         assert!(send_due_tasks(&state, day, tasks.clone(), |title| {
@@ -557,6 +557,108 @@ mod tests {
         assert_eq!(next.len(), 2);
         let saved = PreferencesState::read(&path).unwrap();
         assert_eq!(saved.delivered_tasks.len(), 2);
+    }
+
+    #[test]
+    fn task_step_notifications_retry_independently_and_keep_deliveries_across_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferencias.json");
+        write(&path, &Saved::default()).unwrap();
+        let state = PreferencesState::open(path.clone());
+        let day = Local
+            .with_ymd_and_hms(2026, 12, 7, 18, 30, 0)
+            .single()
+            .unwrap();
+        let tasks = vec![
+            ("1".into(), "Escovar os dentes".into()),
+            (
+                "1:step:0:Escovar".into(),
+                "Escovar os dentes · Escovar".into(),
+            ),
+            (
+                "1:step:0:Fio dental".into(),
+                "Escovar os dentes · Fio dental".into(),
+            ),
+        ];
+
+        let mut sent = Vec::new();
+        assert!(send_due_tasks(&state, day, tasks.clone(), |message| {
+            sent.push(message.clone());
+            if message.ends_with("Fio dental") {
+                Err("Serviço indisponível.".into())
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+        assert_eq!(sent.len(), 3);
+        let saved = PreferencesState::read(&path).unwrap();
+        assert_eq!(saved.delivered_tasks.len(), 2);
+        assert!(saved.delivered_tasks.contains_key("1:18:30"));
+        assert!(saved.delivered_tasks.contains_key("1:step:0:Escovar:18:30"));
+
+        let reopened_after_failure = PreferencesState::open(path.clone());
+        let mut retried = Vec::new();
+        send_due_tasks(&reopened_after_failure, day, tasks.clone(), |message| {
+            retried.push(message);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(retried, ["Escovar os dentes · Fio dental"]);
+
+        let reopened = PreferencesState::open(path.clone());
+        let mut duplicate = Vec::new();
+        send_due_tasks(&reopened, day, tasks.clone(), |message| {
+            duplicate.push(message);
+            Ok(())
+        })
+        .unwrap();
+        assert!(duplicate.is_empty());
+
+        let next_day = day + chrono::Duration::days(1);
+        let mut next_day_sent = Vec::new();
+        send_due_tasks(&reopened, next_day, tasks, |message| {
+            next_day_sent.push(message);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(next_day_sent.len(), 3);
+        let saved = PreferencesState::read(&path).unwrap();
+        assert_eq!(saved.delivered_tasks.len(), 3);
+        assert!(saved
+            .delivered_tasks
+            .values()
+            .all(|delivered_day| *delivered_day == next_day.date_naive()));
+    }
+
+    #[test]
+    fn string_parent_source_preserves_existing_delivery_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferencias.json");
+        let day = Local
+            .with_ymd_and_hms(2026, 12, 7, 18, 30, 0)
+            .single()
+            .unwrap();
+        let mut saved = Saved::default();
+        saved
+            .delivered_tasks
+            .insert("7:18:30".into(), day.date_naive());
+        write(&path, &saved).unwrap();
+        let state = PreferencesState::open(path);
+
+        let mut sent = Vec::new();
+        send_due_tasks(
+            &state,
+            day,
+            vec![("7".into(), "Comprar pão".into())],
+            |message| {
+                sent.push(message);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert!(sent.is_empty());
     }
 
     #[test]

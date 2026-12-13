@@ -56,11 +56,24 @@ test('editar uma rotina não cria outra nem exige uma nova data', () => {
   });
 });
 
-test('envia categoria e etapas na ordem digitada, sem linhas vazias', () => {
+test('mantém o horário e o aviso na etapa certa depois de remover uma linha', () => {
   const form = fields();
   form.set('category', '3');
-  form.set('steps', ' Manhã \n\n Depois do almoço\r\nNoite ');
+  for (const id of [0, 2, 3]) form.append('step-id', String(id));
+  form.set('step-name-0', ' Manhã ');
+  form.set('step-time-0', '730');
+  form.set('step-notify-0', 'on');
+  form.set('step-name-2', 'Noite');
+  form.set('step-time-2', '21:00');
   const result = taskSubmission(create, form);
   assert.equal(result.category, 3);
-  assert.deepEqual(result.steps, ['Manhã', 'Depois do almoço', 'Noite']);
+  assert.deepEqual(result.steps, [
+    { name: 'Manhã', timing: { time: '07:30', notify: true } },
+    { name: 'Noite', timing: { time: '21:00', notify: false } },
+  ]);
+  form.set('step-time-3', '12:00');
+  assert.equal(taskSubmission(create, form).field, 'step-name-3');
+  form.set('step-name-3', 'Almoço');
+  form.set('step-time-3', '24:01');
+  assert.equal(taskSubmission(create, form).field, 'step-time-3');
 });

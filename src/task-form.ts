@@ -1,5 +1,5 @@
 import { firstOccurrence, MAX_DAY, parseDayLabel, parseTaskTime } from './study.ts';
-import type { DailyTask, Day, TaskTiming } from './study.ts';
+import type { DailyTask, Day, TaskTiming, TaskStep } from './study.ts';
 
 type TaskForm =
   { kind: 'task'; day: Day; fromReview?: string } | { kind: 'rename_task' | 'edit_routine'; task: DailyTask };
@@ -24,7 +24,7 @@ export type OrganizationAction =
 export type TaskToggle =
   | { type: 'toggle_task_step' | 'toggle_routine_step'; id: number; day: Day; index: number }
   | { type: 'toggle_task' | 'toggle_routine'; id: number; day: Day };
-export type TaskSubmission = { title: string; timing: TaskTiming; category: number | null; steps: string[] } & (
+export type TaskSubmission = { title: string; timing: TaskTiming; category: number | null; steps: TaskStep[] } & (
   | { type: 'task'; day: Day; carry: boolean }
   | { type: 'add_routine'; start: Day; weekdays: number[] }
   | { type: 'rename_task'; id: number; carry: boolean }
@@ -38,15 +38,24 @@ export function isTaskForm(kind: string | undefined) {
 export function taskSubmission(
   editor: TaskForm,
   values: FormData,
-): TaskSubmission | { error: string; field: 'time' | 'destination' | 'weekday' } {
+):
+  | TaskSubmission
+  | { error: string; field: 'time' | 'destination' | 'weekday' | `step-time-${number}` | `step-name-${number}` } {
   const time = parseTaskTime(String(values.get('time') ?? ''));
   if (time === undefined) return { field: 'time', error: 'Use um horário de 00:00 a 23:59 ou deixe o campo vazio.' };
+  const steps: TaskStep[] = [];
+  for (const id of values.getAll('step-id').map(Number)) {
+    const name = String(values.get('step-name-' + id) ?? '').trim();
+    const stepTime = parseTaskTime(String(values.get('step-time-' + id) ?? ''));
+    if (!name && stepTime === null) continue;
+    if (!name) return { field: `step-name-${id}`, error: 'Dê um nome à etapa com horário.' };
+    if (stepTime === undefined)
+      return { field: `step-time-${id}`, error: 'Use um horário de 00:00 a 23:59 em “' + name + '”.' };
+    steps.push({ name, timing: { time: stepTime, notify: stepTime !== null && values.has('step-notify-' + id) } });
+  }
   const fields = {
     category: Number(values.get('category')) || null,
-    steps: String(values.get('steps') ?? '')
-      .split(/\r?\n/)
-      .map((step) => step.trim())
-      .filter(Boolean),
+    steps,
     title: String(values.get('title') ?? ''),
     timing: { time, notify: time !== null && values.has('notify') },
   };

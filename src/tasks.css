@@ -207,6 +207,10 @@
   max-height: calc(100% - var(--task-top) - 0.75rem);
   margin-block: 0;
 }
+.desk-editor:has(.step-editor[open]) {
+  --task-top: clamp(0.75rem, (100vh - 46rem)/2, 5rem);
+  overscroll-behavior: contain;
+}
 .desk-editor:has(.task-schedule) h2 {
   font-size: 1.9rem;
   margin-bottom: 1.05rem;
@@ -411,11 +415,75 @@
 .step-editor summary {
   font-size: 1rem;
 }
-.step-editor textarea {
-  line-height: 1.5;
+.task-steps .task-hour {
+  margin-inline-start: auto;
+  font-size: 0.88rem;
+  padding-inline-end: 2.6rem;
+}
+.step-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5rem auto 2rem;
+  gap: 0.5rem;
+  align-items: center;
+  margin-block: 0.55rem;
+}
+.step-row input {
+  min-width: 0;
+}
+.step-row .task-option {
+  font-size: 0.9rem;
+}
+.step-row .task-option svg {
+  display: none;
+}
+.step-row .remove-step {
+  border: 0;
+  padding: 0;
+  font-size: 1.4rem;
+  color: var(--muted);
+  background: transparent;
+}
+.step-row .remove-step:hover {
+  background: var(--calendar-hover);
   color: var(--ink);
-  font-weight: 400;
-  font-size: 1rem;
+}
+.step-editor .task-hint {
+  margin-top: 0.4rem;
+}
+@media (max-width: 475px) {
+  .step-row {
+    grid-template-columns: minmax(0, 1fr) 4.6rem auto 1.7rem;
+    gap: 0.3rem;
+  }
+  .step-row .task-option span {
+    display: none;
+  }
+  .step-row .task-option svg {
+    display: inline;
+  }
+}
+@media (max-width: 380px) {
+  .step-row {
+    grid-template-columns: 5rem 1fr 2rem;
+    gap: 0.2rem 0.6rem;
+    padding-bottom: 0.4rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .step-row input[name^='step-name'] {
+    grid-column: 1/3;
+  }
+  .step-row .remove-step {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .step-row .task-option span {
+    display: inline;
+  }
+}
+@container task-list (max-width:30rem) {
+  .task-steps .task-hour {
+    padding-inline-end: 0;
+  }
 }
 .step-editor[open] summary {
   margin-bottom: 0.3rem;

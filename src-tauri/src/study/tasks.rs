@@ -39,6 +39,36 @@ impl TaskTiming {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(from = "StoredStep")]
+pub(crate) struct TaskStep {
+    name: String,
+    timing: TaskTiming,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredStep {
+    Legacy(String),
+    Scheduled {
+        name: String,
+        #[serde(default)]
+        timing: TaskTiming,
+    },
+}
+
+impl From<StoredStep> for TaskStep {
+    fn from(step: StoredStep) -> Self {
+        match step {
+            StoredStep::Legacy(name) => Self {
+                name,
+                timing: TaskTiming::default(),
+            },
+            StoredStep::Scheduled { name, timing } => Self { name, timing },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Task {
     pub(super) id: Id,
     pub(super) day: NaiveDate,
@@ -53,7 +83,7 @@ pub(super) struct Task {
     #[serde(default)]
     pub(super) category: Option<Id>,
     #[serde(default)]
-    pub(super) steps: Vec<String>,
+    pub(super) steps: Vec<TaskStep>,
     #[serde(default)]
     pub(super) checked: BTreeMap<NaiveDate, Vec<usize>>,
 }
@@ -74,7 +104,7 @@ pub(super) struct Routine {
     #[serde(default)]
     pub(super) category: Option<Id>,
     #[serde(default)]
-    pub(super) steps: Vec<String>,
+    pub(super) steps: Vec<TaskStep>,
     #[serde(default)]
     pub(super) checked: BTreeMap<NaiveDate, Vec<usize>>,
 }
@@ -125,13 +155,15 @@ impl Task {
     }
 }
 
-fn valid_steps(steps: &[String]) -> bool {
+fn valid_steps(steps: &[TaskStep]) -> bool {
     if steps.len() > MAX_STEPS {
         return false;
     }
     steps.iter().all(|step| {
-        let normalized = step.trim();
-        !normalized.is_empty() && normalized.chars().count() <= 120
+        let normalized = step.name.trim();
+        !normalized.is_empty()
+            && normalized.chars().count() <= 120
+            && step.timing.validate().is_ok()
     })
 }
 
@@ -163,15 +195,14 @@ fn toggle_step_progress(
     }
 }
 
-fn clean_steps(steps: Vec<String>) -> Result<Vec<String>> {
-    let steps = steps
-        .into_iter()
-        .map(|step| step.trim().to_owned())
-        .filter(|step| !step.is_empty())
-        .collect::<Vec<_>>();
+fn clean_steps(mut steps: Vec<TaskStep>) -> Result<Vec<TaskStep>> {
+    for step in &mut steps {
+        step.name = step.name.trim().to_owned();
+        step.timing.validate()?;
+    }
     valid_steps(&steps)
         .then_some(steps)
-        .ok_or("Use até 50 etapas, com nomes únicos de até 120 caracteres.".into())
+        .ok_or("Use até 50 etapas com nomes de 1 a 120 caracteres.".into())
 }
 
 fn validate_category(categories: &[TaskCategory], category: Option<Id>) -> Result<()> {
@@ -182,31 +213,40 @@ fn validate_category(categories: &[TaskCategory], category: Option<Id>) -> Resul
 }
 
 fn remap_checked(
-    old_steps: &[String],
-    new_steps: &[String],
+    old_steps: &[TaskStep],
+    new_steps: &[TaskStep],
     checked: &BTreeMap<NaiveDate, Vec<usize>>,
 ) -> BTreeMap<NaiveDate, Vec<usize>> {
+    if checked.is_empty() {
+        return BTreeMap::new();
+    }
+    // Reserve exact matches first so editing one of two identically named steps
+    // does not move a checkmark to the other time slot.
+    let mut positions = vec![None; old_steps.len()];
+    let mut used = HashSet::new();
+    for match_time in [true, false] {
+        for (old_index, old) in old_steps.iter().enumerate() {
+            if positions[old_index].is_some() {
+                continue;
+            }
+            let name = old.name.to_lowercase();
+            if let Some((index, _)) = new_steps.iter().enumerate().find(|(index, new)| {
+                !used.contains(index)
+                    && (!match_time || new.timing.time == old.timing.time)
+                    && new.name.to_lowercase() == name
+            }) {
+                positions[old_index] = Some(index);
+                used.insert(index);
+            }
+        }
+    }
     checked
         .iter()
         .filter_map(|(day, indices)| {
-            let mut mapped = Vec::new();
-            let mut used = HashSet::new();
-            let mut old_indices = indices.clone();
-            old_indices.sort_unstable();
-            for old_index in old_indices {
-                let Some(name) = old_steps.get(old_index) else {
-                    continue;
-                };
-                if let Some(new_index) =
-                    new_steps.iter().enumerate().find_map(|(index, new_name)| {
-                        (!used.contains(&index) && new_name.to_lowercase() == name.to_lowercase())
-                            .then_some(index)
-                    })
-                {
-                    used.insert(new_index);
-                    mapped.push(new_index);
-                }
-            }
+            let mut mapped = indices
+                .iter()
+                .filter_map(|index| positions[*index])
+                .collect::<Vec<_>>();
             mapped.sort_unstable();
             (!mapped.is_empty()).then_some((*day, mapped))
         })
@@ -264,29 +304,58 @@ impl Data {
         Ok(routine)
     }
 
-    pub fn due_tasks(&self, now: DateTime<Local>) -> Vec<(u64, String)> {
+    pub fn due_tasks(&self, now: DateTime<Local>) -> Vec<(String, String)> {
         let day = now.date_naive();
         let time = now.format("%H:%M").to_string();
-        let single = self
-            .tasks
-            .iter()
-            .filter(|task| {
-                !task.done
-                    && task.timing.due(&time)
-                    && (task.day == day || (task.carry && task.day < day))
-            })
-            .map(|task| (task.id, task.title.clone()));
-        let repeated = self
-            .routines
-            .iter()
-            .filter(|routine| {
-                routine.timing.due(&time)
-                    && routine.scheduled_on(day)
-                    && !routine.skipped.contains(&day)
-                    && !routine.done.contains(&day)
-            })
-            .map(|routine| (routine.id, routine.title.clone()));
-        single.chain(repeated).collect()
+        let mut due = Vec::new();
+        let mut collect = |id: Id,
+                           title: &str,
+                           timing: &TaskTiming,
+                           steps: &[TaskStep],
+                           checked: Option<&Vec<usize>>| {
+            if timing.due(&time) {
+                due.push((id.to_string(), title.to_owned()));
+            }
+            for (index, step) in steps.iter().enumerate() {
+                if !step.timing.due(&time) || checked.is_some_and(|done| done.contains(&index)) {
+                    continue;
+                }
+                let occurrence = steps[..index]
+                    .iter()
+                    .filter(|other| other.name == step.name)
+                    .count();
+                due.push((
+                    format!("{id}:step:{occurrence}:{}", step.name),
+                    format!("{title} · {}", step.name),
+                ));
+            }
+        };
+        for task in &self.tasks {
+            if !task.done && (task.day == day || (task.carry && task.day < day)) {
+                collect(
+                    task.id,
+                    &task.title,
+                    &task.timing,
+                    &task.steps,
+                    task.checked.get(&task.day),
+                );
+            }
+        }
+        for routine in &self.routines {
+            if routine.scheduled_on(day)
+                && !routine.skipped.contains(&day)
+                && !routine.done.contains(&day)
+            {
+                collect(
+                    routine.id,
+                    &routine.title,
+                    &routine.timing,
+                    &routine.steps,
+                    routine.checked.get(&day),
+                );
+            }
+        }
+        due
     }
 
     pub(super) fn apply_task(&mut self, action: Action, now: DateTime<Local>) -> Result<()> {

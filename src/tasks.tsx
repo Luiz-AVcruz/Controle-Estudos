@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { MAX_DAY, MIN_DAY, dayLabel, fullDayLabel, parseTaskTime, shift, startOfWeek, taskOccurrences } from './study';
-import type { Day, Data, DailyTask, Category } from './study';
+import type { Day, Data, DailyTask, Category, TaskStep, TaskTiming } from './study';
 import { Grip } from './task-order';
 import { ItemActions } from './planned-items';
 import type { TaskEditor, TaskToggle, OrganizationAction } from './task-form';
@@ -120,7 +120,7 @@ export function TaskList({
               </span>
             </summary>
             <div>
-              {steps.map((name, index) => (
+              {steps.map(({ name, timing }, index) => (
                 <label key={index} className="check">
                   <input
                     type="checkbox"
@@ -144,6 +144,7 @@ export function TaskList({
                     <span className="sr-only">{task.title}, </span>
                     {name}
                   </span>
+                  <TaskHour timing={timing} />
                 </label>
               ))}
             </div>
@@ -289,18 +290,141 @@ function TaskContent({ task, day }: { task: DailyTask; day: Day }) {
           {status}
         </small>
       )}
-      {task.timing?.time && (
-        <span className="task-hour">
-          {task.timing.notify && (
-            <span className="task-bell" title="Notificação ativada">
-              <Bell />
-              <span className="sr-only">Notificação às </span>
-            </span>
-          )}
-          <time>{task.timing.time}</time>
-        </span>
-      )}
+      <TaskHour timing={task.timing} />
     </span>
+  );
+}
+
+function TaskHour({ timing }: { timing?: TaskTiming }) {
+  return (
+    timing?.time && (
+      <span className="task-hour">
+        {timing.notify && (
+          <span className="task-bell" title="Notificação ativada">
+            <Bell />
+            <span className="sr-only">Notificação às </span>
+          </span>
+        )}
+        <time>{timing.time}</time>
+      </span>
+    )
+  );
+}
+
+function StepEditor({ steps = [], parentAlert }: { steps?: TaskStep[]; parentAlert: boolean }) {
+  const [rows, setRows] = useState(() =>
+    steps.length
+      ? steps.map((step, id) => ({ id, name: step.name, time: step.timing.time ?? '', notify: step.timing.notify }))
+      : [{ id: 0, name: '', time: '', notify: false }],
+  );
+  const nextId = useRef(rows.length);
+  const section = useRef<HTMLDetailsElement>(null);
+  function focus(id?: number) {
+    requestAnimationFrame(() =>
+      section.current
+        ?.querySelector<HTMLElement>(id == null ? 'button.add-step' : '[name="step-name-' + id + '"]')
+        ?.focus(),
+    );
+  }
+  function add() {
+    if (rows.length >= 50) return;
+    const id = nextId.current++;
+    setRows([...rows, { id, name: '', time: '', notify: false }]);
+    focus(id);
+  }
+  return (
+    <details className="step-editor" ref={section} open={steps.length > 0}>
+      <summary>Etapas</summary>
+      {rows.map((row, index) => {
+        const { id, name, time, notify } = row;
+        const validTime = parseTaskTime(time);
+        const label = name.trim() || 'etapa ' + (index + 1);
+        function change(values: Partial<typeof row>) {
+          setRows((current) => current.map((item) => (item.id === id ? { ...item, ...values } : item)));
+        }
+        return (
+          <div className="step-row" key={id}>
+            <input type="hidden" name="step-id" value={id} />
+            <input
+              name={'step-name-' + id}
+              value={name}
+              aria-label={'Nome da etapa ' + (index + 1)}
+              maxLength={120}
+              placeholder="Nome da etapa"
+              onChange={(e) => change({ name: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (name.trim()) add();
+                }
+              }}
+              onPaste={(e) => {
+                const lines = e.clipboardData
+                  .getData('text')
+                  .split(/\r?\n/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                if (lines.length < 2 || rows.length + lines.length - 1 > 50) return;
+                e.preventDefault();
+                const copy = [...rows];
+                copy.splice(
+                  index,
+                  1,
+                  { ...row, name: lines[0] },
+                  ...lines.slice(1).map((name) => ({ id: nextId.current++, name, time: '', notify: false })),
+                );
+                setRows(copy);
+              }}
+            />
+            <input
+              name={'step-time-' + id}
+              aria-label={'Horário de ' + label}
+              inputMode="numeric"
+              placeholder="HH:MM"
+              value={time}
+              onChange={(e) => change({ time: e.target.value, notify: !!e.target.value && notify })}
+              onBlur={() => {
+                if (validTime) change({ time: validTime });
+              }}
+            />
+            <label
+              className="task-option"
+              title={validTime ? 'Notificar no horário' : 'Defina um horário para receber um aviso'}
+            >
+              <input
+                type="checkbox"
+                name={'step-notify-' + id}
+                aria-label={'Notificar sobre ' + label}
+                disabled={!validTime}
+                checked={!!validTime && notify}
+                onChange={(e) => change({ notify: e.target.checked })}
+              />
+              <Bell /> <span>Notificar</span>
+            </label>
+            <button
+              type="button"
+              className="remove-step"
+              title="Remover etapa"
+              aria-label={'Remover ' + label}
+              onClick={() => {
+                setRows(rows.filter((item) => item.id !== id));
+                focus((rows[index + 1] ?? rows[index - 1])?.id);
+              }}
+            >
+              ×
+            </button>
+          </div>
+        );
+      })}
+      {rows.length < 50 && (
+        <button className="text-action add-step" type="button" onClick={add}>
+          + Adicionar etapa
+        </button>
+      )}
+      {!parentAlert && rows.some((r) => r.notify && parseTaskTime(r.time)) && (
+        <p className="task-hint muted">No Linux, mantenha o Horas aberto ou na bandeja.</p>
+      )}
+    </details>
   );
 }
 
@@ -428,18 +552,7 @@ export function TaskFields({
           </span>
         </label>
       )}
-      <details className="step-editor" open={!!task?.steps?.length}>
-        <summary>Etapas</summary>
-        <label>
-          Uma etapa por linha
-          <textarea
-            name="steps"
-            rows={3}
-            defaultValue={task?.steps?.join('\n')}
-            placeholder={'Manhã\nDepois do almoço\nAntes de dormir'}
-          />
-        </label>
-      </details>
+      <StepEditor steps={task?.steps} parentAlert={!!(notify && validTime)} />
     </>
   );
 }

@@ -1,6 +1,10 @@
 use super::*;
 use chrono::{Duration, TimeZone};
 
+fn plain(name: &str) -> TaskStep {
+    StoredStep::Legacy(name.into()).into()
+}
+
 #[test]
 fn task_reminders_follow_pending_days_and_respect_exceptions() {
     let monday = Local.with_ymd_and_hms(2026, 5, 11, 8, 30, 0).unwrap();
@@ -60,7 +64,10 @@ fn task_reminders_follow_pending_days_and_respect_exceptions() {
         None,
     )
     .unwrap();
-    assert_eq!(data.due_tasks(tuesday), vec![(2, "Comprar pão".into())]);
+    assert_eq!(
+        data.due_tasks(tuesday),
+        vec![("2".into(), "Comprar pão".into())]
+    );
     data.apply(
         Action::ToggleTask {
             id: 2,
@@ -74,7 +81,7 @@ fn task_reminders_follow_pending_days_and_respect_exceptions() {
     assert!(data.due_tasks(tuesday).is_empty());
     assert_eq!(
         data.due_tasks(tuesday + Duration::days(1)),
-        vec![(3, "Caminhar".into())]
+        vec![("3".into(), "Caminhar".into())]
     );
     data.validate().unwrap();
     for time in [None, Some("24:00".into()), Some("8:30".into())] {
@@ -215,7 +222,7 @@ fn task_steps_track_partial_completion_and_preserve_matching_steps_when_edited()
             timing: TaskTiming::default(),
             carry: false,
             category: None,
-            steps: vec!["Escovar".into(), "Enxaguar".into(), "Fio dental".into()],
+            steps: vec![plain("Escovar"), plain("Enxaguar"), plain("Fio dental")],
         },
         now,
         None,
@@ -248,7 +255,7 @@ fn task_steps_track_partial_completion_and_preserve_matching_steps_when_edited()
             timing: TaskTiming::default(),
             carry: false,
             category: None,
-            steps: vec!["FIO DENTAL".into(), "Escovar".into(), "Enxaguar".into()],
+            steps: vec![plain("FIO DENTAL"), plain("Escovar"), plain("Enxaguar")],
         },
         now,
         None,
@@ -285,7 +292,7 @@ fn completing_the_remaining_step_by_editing_a_task_keeps_completion_consistent()
             timing: TaskTiming::default(),
             carry: false,
             category: None,
-            steps: vec!["Feito".into(), "Pendente".into()],
+            steps: vec![plain("Feito"), plain("Pendente")],
         },
         now,
         None,
@@ -301,7 +308,7 @@ fn completing_the_remaining_step_by_editing_a_task_keeps_completion_consistent()
             timing: TaskTiming::default(),
             carry: false,
             category: None,
-            steps: vec!["Feito".into()],
+            steps: vec![plain("Feito")],
         },
         now,
         None,
@@ -325,7 +332,7 @@ fn routine_steps_are_tracked_per_occurrence_and_cleared_when_skipped() {
             start: day,
             weekdays: vec![2],
             category: None,
-            steps: vec!["Escovar".into(), "Fio dental".into()],
+            steps: vec![plain("Escovar"), plain("Fio dental")],
         },
         now,
         None,
@@ -511,4 +518,99 @@ fn deleting_task_is_idempotent_and_keeps_other_tasks() {
     assert_eq!(data.tasks[0].title, "Ler capítulo");
     assert!(data.tasks[0].done);
     data.validate().unwrap();
+}
+
+#[test]
+fn recurring_step_alerts_follow_the_selected_occurrence_and_survive_edits() {
+    let now = Local.with_ymd_and_hms(2026, 12, 13, 7, 30, 0).unwrap();
+    let day = now.date_naive();
+    let mut data = Data::default();
+    let step =
+        |time: &str| serde_json::json!({"name":"Escovar","timing":{"time":time,"notify":true}});
+    let action = serde_json::json!({"type":"add_routine","start":day,"title":"Dentes","weekdays":[1,2,3,4,5,6,7],
+        "steps":[step("07:30"),step("13:00"),"Sem horário",{"name":"Só horário","timing":{"time":"07:30"}}]});
+    data.apply(serde_json::from_value(action).unwrap(), now, None)
+        .unwrap();
+    assert_eq!(data.due_tasks(now).len(), 1);
+    data.apply(
+        Action::ToggleRoutineStep {
+            id: 1,
+            day,
+            index: 0,
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    let edit = serde_json::json!({"type":"edit_routine","id":1,"title":"Dentes","timing":{},
+        "steps":[step("13:00"),step("07:30")]});
+    data.apply(serde_json::from_value(edit).unwrap(), now, None)
+        .unwrap();
+    assert!(data.due_tasks(now).is_empty());
+    assert_eq!(
+        data.due_tasks(now + Duration::minutes(330))[0].1,
+        "Dentes · Escovar"
+    );
+    let tomorrow = now + Duration::days(1);
+    assert_eq!(data.due_tasks(tomorrow).len(), 1);
+    data.apply(
+        Action::SkipRoutine {
+            id: 1,
+            day: tomorrow.date_naive(),
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    assert!(data.due_tasks(tomorrow).is_empty());
+    data.validate().unwrap();
+}
+
+#[test]
+fn carried_steps_only_notify_while_pending_and_reject_invalid_schedules() {
+    let now = Local.with_ymd_and_hms(2026, 12, 13, 7, 30, 0).unwrap();
+    let day = now.date_naive();
+    let mut data = Data::default();
+    let mut action = serde_json::json!({"type":"task","day":day,"title":"Casa","carry":true,
+        "timing":{"time":"07:30","notify":true},
+        "steps":[{"name":"Lavar","timing":{"time":"07:30","notify":true}},{"name":"Secar","timing":{"time":"07:30","notify":true}}]});
+    data.apply(serde_json::from_value(action.clone()).unwrap(), now, None)
+        .unwrap();
+    let tomorrow = now + Duration::days(1);
+    assert_eq!(data.due_tasks(tomorrow).len(), 3);
+    data.apply(
+        Action::ToggleTaskStep {
+            id: 1,
+            day,
+            index: 0,
+        },
+        now,
+        None,
+    )
+    .unwrap();
+    let due = data.due_tasks(tomorrow);
+    assert_eq!(due.len(), 2);
+    assert_eq!(due[1].1, "Casa · Secar");
+    data.apply(
+        Action::ToggleTaskStep {
+            id: 1,
+            day: tomorrow.date_naive(),
+            index: 1,
+        },
+        tomorrow,
+        None,
+    )
+    .unwrap();
+    assert!(data.due_tasks(tomorrow).is_empty());
+    data.validate().unwrap();
+    action["steps"][0]["timing"]["time"] = serde_json::json!("25:00");
+    assert!(data
+        .apply(serde_json::from_value(action).unwrap(), now, None)
+        .is_err());
+    let mut invalid = serde_json::to_value(&data).unwrap();
+    invalid["tasks"][0]["steps"][0]["timing"]["time"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<Data>(invalid)
+        .unwrap()
+        .validate()
+        .is_err());
 }

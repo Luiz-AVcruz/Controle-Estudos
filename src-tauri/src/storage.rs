@@ -379,7 +379,7 @@ mod tests {
         for action in [
             serde_json::json!({"type":"category","name":"Rotina"}),
             serde_json::json!({"type":"add_routine","title":"Escovar os dentes","start":day,
-                "weekdays":[1,2,3,4,5,6,7],"category":1,"steps":["Manhã","Noite"]}),
+                "weekdays":[1,2,3,4,5,6,7],"category":1,"steps":["Manhã",{"name":"Noite","timing":{"time":"22:30","notify":true}}]}),
             serde_json::json!({"type":"task","day":day,"title":"Comprar pasta"}),
             serde_json::json!({"type":"toggle_routine_step","id":2,"day":day,"index":0}),
             serde_json::json!({"type":"reorder_tasks","ids":[3,2],"id":3,"category":1}),

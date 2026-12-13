@@ -133,7 +133,7 @@ pub enum Action {
         #[serde(default)]
         category: Option<Id>,
         #[serde(default)]
-        steps: Vec<String>,
+        steps: Vec<tasks::TaskStep>,
         day: NaiveDate,
         title: String,
     },
@@ -145,7 +145,7 @@ pub enum Action {
         #[serde(default)]
         category: Option<Id>,
         #[serde(default)]
-        steps: Vec<String>,
+        steps: Vec<tasks::TaskStep>,
         id: Id,
         title: String,
     },
@@ -161,7 +161,7 @@ pub enum Action {
         #[serde(default)]
         category: Option<Id>,
         #[serde(default)]
-        steps: Vec<String>,
+        steps: Vec<tasks::TaskStep>,
     },
     ToggleTaskStep {
         id: Id,
@@ -208,7 +208,7 @@ pub enum Action {
         #[serde(default)]
         category: Option<Id>,
         #[serde(default)]
-        steps: Vec<String>,
+        steps: Vec<tasks::TaskStep>,
     },
     ToggleRoutine {
         id: Id,

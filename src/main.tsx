@@ -420,7 +420,10 @@ function App() {
         const result = taskSubmission(editor, values);
         if ('error' in result) {
           setError(result.error);
-          form.querySelector<HTMLInputElement>('[name="' + result.field + '"]')?.focus();
+          const input = form.querySelector<HTMLInputElement>('[name="' + result.field + '"]');
+          const section = input?.closest('details');
+          if (section) section.open = true;
+          input?.focus();
           return false;
         }
         action = result;

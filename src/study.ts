@@ -14,7 +14,8 @@ export type Session = {
 };
 export type TaskTiming = { time: string | null; notify: boolean };
 export type Category = { id: number; name: string };
-type TaskDetails = { category?: number | null; steps?: string[]; checked?: Record<Day, number[]> };
+export type TaskStep = { name: string; timing: TaskTiming };
+type TaskDetails = { category?: number | null; steps?: TaskStep[]; checked?: Record<Day, number[]> };
 export type DailyTask = TaskDetails & {
   id: number;
   day: Day;
