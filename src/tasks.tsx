@@ -1,21 +1,113 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { MAX_DAY, MIN_DAY, dayLabel, fullDayLabel, parseTaskTime, shift, startOfWeek, tasksOn } from './study';
 import type { Day, Data, DailyTask } from './study';
+import { ItemActions } from './planned-items';
+import type { TaskEditor, TaskToggle } from './task-form';
 import './tasks.css';
 
 const days = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 
-export function repeatLabel(weekdays: number[]) {
+function repeatLabel(weekdays: number[]) {
   if (weekdays.length === 7) return 'Todos os dias';
   if (weekdays.length === 5 && weekdays.every((day) => day <= 5)) return 'De segunda a sexta';
   return weekdays.map((n) => days[n - 1].slice(0, 3)).join(' · ');
 }
 
-export function TaskRows({ items, render }: { items: DailyTask[]; render: (task: DailyTask) => ReactNode }) {
-  const pending = items.filter((item) => !item.done);
-  const done = items.filter((item) => item.done);
+export function TaskList({
+  tasks,
+  selected,
+  compact,
+  taskHeading,
+  busy,
+  openEditor,
+  act,
+}: {
+  tasks: DailyTask[];
+  selected: Day;
+  compact: boolean;
+  taskHeading: RefObject<HTMLHeadingElement | null>;
+  busy: boolean;
+  openEditor: (editor: TaskEditor) => void;
+  act: (action: TaskToggle) => Promise<boolean>;
+}) {
+  const taskFocus = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!busy && taskFocus.current) {
+      const target = taskFocus.current;
+      taskFocus.current = null;
+      if (document.activeElement === document.body && target.isConnected) target.focus();
+    }
+  }, [busy]);
+
+  const pending = tasks.filter((task) => !task.done);
+  const done = tasks.filter((task) => task.done);
+  const pendingCount = pending.length;
+  function render(task: DailyTask) {
+    return (
+      <div className="planned-item" key={task.id}>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={task.done}
+            disabled={!!task.completed_on && task.completed_on > selected}
+            onChange={(event) => {
+              const input = event.currentTarget;
+              if (input.matches(':focus-visible')) {
+                const row = input.closest('.planned-item');
+                const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+                taskFocus.current =
+                  neighbor?.querySelector<HTMLElement>('input:not(:disabled),summary,button') ?? taskHeading.current;
+              }
+              void act(
+                task.weekdays
+                  ? { type: 'toggle_routine', day: selected, id: task.id }
+                  : { type: 'toggle_task', day: selected, id: task.id },
+              );
+            }}
+          />
+          <TaskContent task={task} day={selected} />
+        </label>
+        {task.weekdays ? (
+          <ItemActions
+            title={task.title}
+            rename={() => openEditor({ kind: 'edit_routine', task })}
+            skip={() => openEditor({ kind: 'skip_routine', day: selected, id: task.id, title: task.title })}
+            removeLabel="Encerrar repetição"
+            remove={() => openEditor({ kind: 'end_routine', day: selected, id: task.id, title: task.title })}
+          />
+        ) : (
+          <ItemActions
+            title={task.title}
+            rename={() => openEditor({ kind: 'rename_task', task })}
+            move={() => openEditor({ kind: 'move_task', id: task.id, day: task.day, title: task.title })}
+            removeLabel="Excluir"
+            remove={() => openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
-    <>
+    <section className="desk-list task-list" aria-labelledby="desk-tasks">
+      <div className="between surface-head">
+        <h3 id="desk-tasks" ref={taskHeading} tabIndex={-1}>
+          Afazeres
+          {tasks.length > 0 && (
+            <small className="task-count">
+              {pendingCount === 0 ? 'Tudo feito' : pendingCount === 1 ? '1 pendente' : pendingCount + ' pendentes'}
+            </small>
+          )}
+        </h3>
+        <button
+          type="button"
+          className={compact ? 'text-action add-action' : 'primary add-action'}
+          onClick={() => openEditor({ kind: 'task', day: selected })}
+        >
+          Novo afazer
+        </button>
+      </div>
+      {!tasks.length && <p className="muted">Nenhum afazer planejado.</p>}
       {pending.map(render)}
       {done.length > 0 && (
         <details className="task-completed" open>
@@ -23,7 +115,7 @@ export function TaskRows({ items, render }: { items: DailyTask[]; render: (task:
           {done.map(render)}
         </details>
       )}
-    </>
+    </section>
   );
 }
 
@@ -45,23 +137,18 @@ function Bell() {
   );
 }
 
-export function TaskContent({ task, day }: { task: DailyTask; day: Day }) {
+function TaskContent({ task, day }: { task: DailyTask; day: Day }) {
   const carried = task.carry && task.day < day;
-  const completedLater = task.completed_on && day < task.completed_on ? task.completed_on : undefined;
-  const status = completedLater
-    ? 'Concluído em ' + dayLabel(completedLater)
-    : task.weekdays
-      ? repeatLabel(task.weekdays)
-      : carried
-        ? 'Desde ' + dayLabel(task.day)
-        : task.carry
-          ? 'Até concluir'
-          : '';
+  let status = '';
+  if (task.completed_on && day < task.completed_on) status = 'Concluído em ' + dayLabel(task.completed_on);
+  else if (task.weekdays) status = repeatLabel(task.weekdays);
+  else if (carried) status = 'Desde ' + dayLabel(task.day);
+  else if (task.carry) status = 'Até concluir';
   return (
     <span className="task-content">
       <span className="item-title">{task.title}</span>
       {status && (
-        <small className="task-status" data-carried={(carried && !task.done && !completedLater) || undefined}>
+        <small className="task-status" data-carried={(carried && !task.done && !task.completed_on) || undefined}>
           {status}
         </small>
       )}

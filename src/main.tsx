@@ -24,17 +24,17 @@ import {
   firstOccurrence,
   localToday,
   parseDayLabel,
-  parseTaskTime,
   scheduledGoalWeek,
   sessionTime,
   shift,
   startOfMonth,
   studyDayAction,
 } from './study';
-import type { Data, Day, Session, Subject, DailyTask, TaskTiming } from './study';
+import type { Data, Day, Session, Subject } from './study';
 import './style.css';
 import './themes.css';
-import { TaskWeek, TaskFields, TaskContent, TaskRows } from './tasks';
+import { TaskWeek, TaskFields, TaskList } from './tasks';
+import { taskSubmission, isTaskForm, type TaskEditor, type TaskToggle, type TaskSubmission } from './task-form';
 
 const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url).href;
 
@@ -42,11 +42,9 @@ type View = 'plan' | 'tasks' | 'calendar' | 'history' | 'tracking' | 'settings';
 type Editor =
   | { kind: 'goal'; subject?: Subject; day: Day; scope: GoalScope }
   | { kind: 'subject' | 'exercise' | 'reuse'; day: Day }
-  | { kind: 'skip_routine' | 'end_routine'; day: Day; id: number; title: string }
-  | { kind: 'task'; day: Day; fromReview?: string }
-  | { kind: 'delete_task' | 'delete_exercise'; day: Day; id: number; title: string }
-  | { kind: 'rename_task' | 'edit_routine'; task: DailyTask }
-  | { kind: 'rename_exercise' | 'move_exercise' | 'move_task'; id: number; day: Day; title: string }
+  | TaskEditor
+  | { kind: 'delete_exercise'; day: Day; id: number; title: string }
+  | { kind: 'rename_exercise' | 'move_exercise'; id: number; day: Day; title: string }
   | { kind: 'confirm_study_day'; subject: number; day: Day }
   | { kind: 'start'; subject: number; day?: Day }
   | { kind: 'switch_subject'; subject: number }
@@ -59,14 +57,12 @@ type Action =
   | { type: 'daily_goal_override'; day: Day; minutes: number | null }
   | { type: 'goal_schedule'; subject?: number; month?: Day; weekdays: number[] | null }
   | { type: 'move_subject'; id: number; before: number | null }
-  | { type: 'add_routine'; timing: TaskTiming; title: string; start: Day; weekdays: number[] }
-  | { type: 'toggle_routine' | 'skip_routine' | 'end_routine'; day: Day; id: number }
-  | { type: 'task'; timing: TaskTiming; carry: boolean; day: Day; title: string }
-  | { type: 'toggle_task'; day: Day; id: number }
+  | TaskSubmission
+  | TaskToggle
+  | { type: 'skip_routine' | 'end_routine'; day: Day; id: number }
   | { type: 'delete_task'; id: number }
   | { type: 'exercise'; day: Day; subject: number; title: string }
   | { type: 'plan_exercise' | 'toggle_exercise' | 'unplan_exercise' | 'delete_exercise'; day: Day; id: number }
-  | { type: 'rename_task' | 'edit_routine'; id: number; title: string; timing: TaskTiming; carry?: boolean }
   | { type: 'rename_exercise'; id: number; title: string }
   | { type: 'move_exercise' | 'move_task'; id: number; day: Day; destination: Day }
   | { type: 'start'; subject: number; initial_seconds?: number; day?: Day }
@@ -87,7 +83,6 @@ declare global {
   }
 }
 
-const get = (form: HTMLFormElement, key: string) => String(new FormData(form).get(key) ?? '');
 const goalAdjustment = (day: Day, minutes: number | null, subject?: number): Action =>
   subject === undefined ? { type: 'daily_goal_override', day, minutes } : { type: 'goal', day, subject, minutes };
 const clock = (seconds: number) =>
@@ -158,7 +153,6 @@ function App() {
   const dayHeading = useRef<HTMLHeadingElement>(null);
   const timerHeading = useRef<HTMLHeadingElement>(null);
   const exerciseHeading = useRef<HTMLHeadingElement>(null);
-  const taskFocus = useRef<HTMLElement>(null);
   const taskHeading = useRef<HTMLHeadingElement>(null);
   const sessionsHeading = useRef<HTMLHeadingElement>(null);
   const focusDay = useRef(false);
@@ -197,14 +191,6 @@ function App() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!busy && taskFocus.current) {
-      const target = taskFocus.current;
-      taskFocus.current = null;
-      if (document.activeElement === document.body && target.isConnected) target.focus();
-    }
-  }, [busy]);
-
-  useLayoutEffect(() => {
     if ((view === 'plan' || view === 'tasks' || view === 'history') && focusDay.current) {
       focusDay.current = false;
       dayHeading.current?.focus();
@@ -238,8 +224,7 @@ function App() {
     const element = dialog.current;
     if (editor && element && !element.open) {
       element.showModal();
-      if (editor.kind === 'task' || editor.kind === 'rename_task' || editor.kind === 'edit_routine')
-        element.querySelector<HTMLInputElement>('[name="title"]')?.focus();
+      if (isTaskForm(editor.kind)) element.querySelector<HTMLInputElement>('[name="title"]')?.focus();
       if (editor.kind === 'goal')
         element.querySelector<HTMLInputElement>('[name="minutes"]:enabled, [name="goal-weekday"]:enabled')?.focus();
     }
@@ -402,32 +387,25 @@ function App() {
 
   async function saveEditor(form: HTMLFormElement) {
     if (!editor) return false;
-    const title = get(form, 'title');
-    const time = parseTaskTime(get(form, 'time'));
-    if (time === undefined) {
-      setError('Use um horário de 00:00 a 23:59 ou deixe o campo vazio.');
-      form.querySelector<HTMLInputElement>('[name="time"]')?.focus();
-      return false;
-    }
-    const timing = { time, notify: get(form, 'notify') === 'on' };
-    const carry = get(form, 'carry') === '1';
+    const values = new FormData(form);
+    const get = (key: string) => String(values.get(key) ?? '');
+    const title = get('title');
     let action: Action;
     switch (editor.kind) {
       case 'confirm_study_day':
         return prepareStart(editor.subject, editor.day);
       case 'switch_subject':
-        return completeSession(Number(get(form, 'subject')));
+        return completeSession(Number(get('subject')));
       case 'finish_note':
       case 'session_note':
         action = {
           type: 'save_session_note',
           id: editor.session.id,
-          note: get(form, 'note'),
+          note: get('note'),
           next_subject: editor.kind === 'finish_note' ? editor.nextSubject : undefined,
         };
         break;
       case 'goal': {
-        const values = new FormData(form);
         const scope = values.get('goal-scope');
         const minutes = Number(values.get('minutes'));
         const subject = editor.subject?.id;
@@ -452,31 +430,21 @@ function App() {
         action = { type: 'subject', name: title };
         break;
       case 'exercise':
-        action = { type: 'exercise', day: editor.day, subject: Number(get(form, 'subject')), title };
+        action = { type: 'exercise', day: editor.day, subject: Number(get('subject')), title };
         break;
       case 'reuse':
-        action = { type: 'plan_exercise', day: editor.day, id: Number(get(form, 'id')) };
+        action = { type: 'plan_exercise', day: editor.day, id: Number(get('id')) };
         break;
-      case 'task': {
-        const taskDay = parseDayLabel(get(form, 'destination'));
-        if (!taskDay) {
-          setError('Informe uma data válida no formato DD/MM/AAAA.');
+      case 'task':
+      case 'rename_task':
+      case 'edit_routine': {
+        const result = taskSubmission(editor, values);
+        if ('error' in result) {
+          setError(result.error);
+          form.querySelector<HTMLInputElement>('[name="' + result.field + '"]')?.focus();
           return false;
         }
-        const frequency = get(form, 'frequency');
-        const weekdays =
-          frequency === 'daily' ? [1, 2, 3, 4, 5, 6, 7] : new FormData(form).getAll('weekday').map(Number);
-        if (frequency === 'weekly' && !weekdays.length) {
-          setError('Selecione pelo menos um dia da semana.');
-          return false;
-        }
-        if (weekdays.length && firstOccurrence(taskDay, weekdays) > MAX_DAY) {
-          setError('Escolha uma data inicial anterior.');
-          return false;
-        }
-        action = weekdays.length
-          ? { type: 'add_routine', timing, title, start: taskDay, weekdays }
-          : { type: 'task', timing, carry, day: taskDay, title };
+        action = result;
         break;
       }
       case 'skip_routine':
@@ -489,22 +457,12 @@ function App() {
       case 'delete_exercise':
         action = { type: 'delete_exercise', day: editor.day, id: editor.id };
         break;
-      case 'rename_task':
-      case 'edit_routine':
-        action = {
-          type: editor.kind,
-          id: editor.task.id,
-          title,
-          timing,
-          carry: editor.kind === 'rename_task' ? carry : undefined,
-        };
-        break;
       case 'rename_exercise':
         action = { type: editor.kind, id: editor.id, title };
         break;
       case 'move_exercise':
       case 'move_task': {
-        const destination = parseDayLabel(get(form, 'destination'));
+        const destination = parseDayLabel(get('destination'));
         if (!destination) {
           setError('Informe uma data válida no formato DD/MM/AAAA.');
           return false;
@@ -513,13 +471,13 @@ function App() {
         break;
       }
       case 'start':
-        return startSession(editor.subject, Number(get(form, 'minutes')) * 60, editor.day);
+        return startSession(editor.subject, Number(get('minutes')) * 60, editor.day);
       case 'manual':
         action = {
           type: 'manual',
           day: editor.day,
-          subject: Number(get(form, 'subject')),
-          seconds: Number(get(form, 'minutes')) * 60,
+          subject: Number(get('subject')),
+          seconds: Number(get('minutes')) * 60,
         };
         break;
       case 'correction':
@@ -527,7 +485,7 @@ function App() {
           type: 'correction',
           id: editor.session.id,
           attempt: editor.attempt,
-          seconds: Number(get(form, 'minutes')) * 60 + Number(get(form, 'seconds')),
+          seconds: Number(get('minutes')) * 60 + Number(get('seconds')),
         };
         break;
       case 'delete_session':
@@ -558,76 +516,17 @@ function App() {
     return true;
   }
 
-  const pendingCount = tasks.filter((task) => !task.done).length;
   const taskList = (
-    <section className="desk-list task-list" aria-labelledby="desk-tasks">
-      <div className="between surface-head">
-        <h3 id="desk-tasks" ref={taskHeading} tabIndex={-1}>
-          Afazeres
-          {tasks.length > 0 && (
-            <small className="task-count">
-              {pendingCount === 0 ? 'Tudo feito' : pendingCount === 1 ? '1 pendente' : pendingCount + ' pendentes'}
-            </small>
-          )}
-        </h3>
-        <button
-          type="button"
-          className={view === 'tasks' ? 'primary add-action' : 'text-action add-action'}
-          onClick={() => openEditor({ kind: 'task', day: selected })}
-        >
-          Novo afazer
-        </button>
-      </div>
-      {!tasks.length && <p className="muted">Nenhum afazer planejado.</p>}
-      <TaskRows
-        key={selected}
-        items={tasks}
-        render={(task) => (
-          <div className="planned-item" key={task.id}>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={task.done}
-                disabled={!!task.completed_on && task.completed_on > selected}
-                onChange={(event) => {
-                  const input = event.currentTarget;
-                  if (input.matches(':focus-visible')) {
-                    const row = input.closest('.planned-item');
-                    const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
-                    taskFocus.current =
-                      neighbor?.querySelector<HTMLElement>('input:not(:disabled),summary,button') ??
-                      taskHeading.current;
-                  }
-                  void act(
-                    task.weekdays
-                      ? { type: 'toggle_routine', day: selected, id: task.id }
-                      : { type: 'toggle_task', day: selected, id: task.id },
-                  );
-                }}
-              />
-              <TaskContent task={task} day={selected} />
-            </label>
-            {task.weekdays ? (
-              <ItemActions
-                title={task.title}
-                rename={() => openEditor({ kind: 'edit_routine', task })}
-                skip={() => openEditor({ kind: 'skip_routine', day: selected, id: task.id, title: task.title })}
-                removeLabel="Encerrar repetição"
-                remove={() => openEditor({ kind: 'end_routine', day: selected, id: task.id, title: task.title })}
-              />
-            ) : (
-              <ItemActions
-                title={task.title}
-                rename={() => openEditor({ kind: 'rename_task', task })}
-                move={() => openEditor({ kind: 'move_task', id: task.id, day: task.day, title: task.title })}
-                removeLabel="Excluir"
-                remove={() => openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })}
-              />
-            )}
-          </div>
-        )}
-      />
-    </section>
+    <TaskList
+      key={selected}
+      tasks={tasks}
+      selected={selected}
+      compact={view !== 'tasks'}
+      taskHeading={taskHeading}
+      busy={busy}
+      openEditor={openEditor}
+      act={act}
+    />
   );
   const dateTitle = (
     <h2 className="period-title" id="day-title" ref={dayHeading} tabIndex={-1}>
@@ -766,7 +665,7 @@ function App() {
             {interrupted ? (
               <Form
                 className="timer-form"
-                submit={(form) => act({ type: 'recover', seconds: Number(get(form, 'seconds')) })}
+                submit={(form) => act({ type: 'recover', seconds: Number(new FormData(form).get('seconds')) })}
               >
                 <label>
                   Tempo estudado no trecho em aberto (segundos)
@@ -1193,13 +1092,7 @@ function App() {
         aria-describedby={editor?.kind === 'confirm_study_day' ? 'study-day-explanation' : undefined}
         onClose={() => {
           if (editor?.kind === 'finish_note') timerHeading.current?.focus();
-          if (
-            editor?.kind === 'goal' ||
-            editor?.kind === 'task' ||
-            editor?.kind === 'rename_task' ||
-            editor?.kind === 'edit_routine'
-          )
-            setError('');
+          if (editor?.kind === 'goal' || isTaskForm(editor?.kind)) setError('');
           setEditor(undefined);
         }}
         onCancel={(event) => {
@@ -1256,15 +1149,7 @@ function App() {
                     }
                   : undefined
               }
-              onChange={
-                (editor.kind === 'goal' ||
-                  editor.kind === 'task' ||
-                  editor.kind === 'rename_task' ||
-                  editor.kind === 'edit_routine') &&
-                error
-                  ? () => setError('')
-                  : undefined
-              }
+              onChange={(editor.kind === 'goal' || isTaskForm(editor.kind)) && error ? () => setError('') : undefined}
             >
               {editor.kind === 'confirm_study_day' ? (
                 <p id="study-day-explanation">
