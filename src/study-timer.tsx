@@ -1,0 +1,206 @@
+import { useEffect, useRef, useState, type Ref } from 'react';
+import { Form } from './form';
+import { localToday, dayLabel, duration, sessionTime, type Session, type Data, type Day } from './study';
+
+export type TimerAction =
+  | { type: 'select'; exercise: number | null }
+  | { type: 'pause' | 'resume' | 'finish' }
+  | { type: 'recover'; seconds: number }
+  | { type: 'toggle_exercise'; id: number; day: Day };
+
+export function useStudyClock(running: boolean, elapsed: number) {
+  const [today, setToday] = useState(localToday);
+  const [tick, setTick] = useState(0);
+  const at = useRef(0);
+  function resetClock() {
+    at.current = performance.now();
+    setTick(0);
+  }
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setTick(Math.floor((performance.now() - at.current) / 1000)), 200);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  useEffect(() => {
+    let timeout: number;
+    function syncDay() {
+      clearTimeout(timeout);
+      setToday(localToday());
+      const midnight = new Date();
+      midnight.setHours(24, 0, 0, 0);
+      timeout = window.setTimeout(syncDay, Math.max(1, midnight.getTime() - Date.now()));
+    }
+    syncDay();
+    window.addEventListener('focus', syncDay);
+    document.addEventListener('visibilitychange', syncDay);
+    return () => {
+      clearTimeout(timeout);
+      window.removeEventListener('focus', syncDay);
+      document.removeEventListener('visibilitychange', syncDay);
+    };
+  }, []);
+  return { today, live: running ? elapsed + tick : 0, resetClock };
+}
+const clock = (seconds: number) =>
+  [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((value) => String(value).padStart(2, '0'))
+    .join(':');
+
+export function StudyTimer({
+  data,
+  current,
+  today,
+  running,
+  interrupted,
+  live,
+  timerState,
+  timerHeading,
+  alreadyStudying,
+  setAlreadyStudying,
+  act,
+  finish,
+  switchSubject,
+}: {
+  data: Data;
+  current?: Session;
+  today: Day;
+  running: boolean;
+  interrupted: boolean;
+  live: number;
+  timerState: string;
+  timerHeading: Ref<HTMLHeadingElement>;
+  alreadyStudying: boolean;
+  setAlreadyStudying: (value: boolean) => void;
+  act: (action: TimerAction) => Promise<boolean>;
+  finish: () => void;
+  switchSubject: (subject: number) => void;
+}) {
+  const active = data.active;
+  const currentAttempt = active?.attempt != null ? current?.attempts[active.attempt] : undefined;
+  const elapsed = current ? sessionTime(current, active, live) : 0;
+  const startToggle = data.subjects.length > 0 && (
+    <label className="timer-switch">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={alreadyStudying}
+        onChange={(e) => setAlreadyStudying(e.target.checked)}
+      />
+      <span>Já comecei a estudar</span>
+    </label>
+  );
+
+  return (
+    <section className="timer" data-idle-plan={!current || undefined} aria-labelledby="timer-title">
+      <div className="timer-header">
+        <h2 id="timer-title" ref={timerHeading} tabIndex={-1}>
+          Cronômetro
+        </h2>
+        {current && (
+          <p
+            className="session-state"
+            role="status"
+            data-state={interrupted ? 'interrupted' : running ? 'running' : 'paused'}
+          >
+            {timerState}
+          </p>
+        )}
+      </div>
+      <div className="timer-body">
+        <div className="timer-face">
+          {current && (
+            <div className="timer-subject">
+              <p>{data.subjects.find((s) => s.id === current.subject)?.name}</p>
+              {(current.studied_on || current.day !== today) && (
+                <small>
+                  Conta para <time dateTime={current.day}>{dayLabel(current.day)}</time>
+                </small>
+              )}
+            </div>
+          )}
+          <div className="timer-dial">
+            <div className="clock" role="timer" aria-label="Tempo da sessão">
+              {clock(elapsed)}
+            </div>
+            <div className="minute-ruler" aria-hidden="true">
+              <progress value={elapsed % 60} max={60} />
+            </div>
+          </div>
+        </div>
+        {!current && startToggle}
+        {current && (
+          <div className="timer-controls">
+            {interrupted ? (
+              <Form
+                className="timer-form"
+                submit={(form) => act({ type: 'recover', seconds: Number(new FormData(form).get('seconds')) })}
+              >
+                <label>
+                  Tempo estudado no trecho em aberto (segundos)
+                  <input name="seconds" type="number" min="0" max="2678400" required />
+                </label>
+                <button className="primary">Recuperar e pausar</button>
+              </Form>
+            ) : (
+              <>
+                <label>
+                  Exercício atual
+                  <select
+                    value={currentAttempt?.exercise ?? ''}
+                    onChange={(e) => void act({ type: 'select', exercise: Number(e.target.value) || null })}
+                  >
+                    <option value="">Sem exercício</option>
+                    {data.exercises
+                      .filter((e) => e.subject === current.subject)
+                      .map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {e.title}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {currentAttempt && (
+                  <div className="attempt-time between">
+                    <span>
+                      Neste exercício <strong className="figures">{duration(currentAttempt.seconds + live)}</strong>
+                    </span>
+                    {data.exercises.find((e) => e.id === currentAttempt.exercise)?.done == null && (
+                      <button
+                        onClick={() =>
+                          void act({
+                            type: 'toggle_exercise',
+                            id: currentAttempt.exercise,
+                            day: current.studied_on ? today : current.day,
+                          })
+                        }
+                      >
+                        Marcar concluído
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="inline timer-actions">
+                  <button className="primary" onClick={() => void act({ type: running ? 'pause' : 'resume' })}>
+                    {running ? 'Pausar' : 'Retomar'}
+                  </button>
+                  <button onClick={finish}>Finalizar</button>
+                  {data.subjects.length > 1 && (
+                    <button
+                      className="text-action"
+                      onClick={(event) => {
+                        event.currentTarget.focus();
+                        switchSubject(current.subject);
+                      }}
+                    >
+                      Trocar matéria…
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

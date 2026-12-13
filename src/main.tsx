@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import { Form } from './form';
+import { StudyTimer, useStudyClock, type TimerAction } from './study-timer';
 import { createRoot } from 'react-dom/client';
 import { ItemActions, PlannedItems } from './planned-items';
 import { Settings, readPreference, readTheme } from './settings';
@@ -68,9 +69,7 @@ type Action =
   | { type: 'start'; subject: number; initial_seconds?: number; day?: Day }
   | { type: 'delete_session'; id: number }
   | { type: 'save_session_note'; id: number; note: string; next_subject?: number }
-  | { type: 'select'; exercise: number | null }
-  | { type: 'pause' | 'resume' | 'finish' }
-  | { type: 'recover'; seconds: number }
+  | TimerAction
   | { type: 'manual'; day: Day; subject: number; seconds: number }
   | { type: 'correction'; id: number; attempt: number | null; seconds: number };
 
@@ -85,34 +84,6 @@ declare global {
 
 const goalAdjustment = (day: Day, minutes: number | null, subject?: number): Action =>
   subject === undefined ? { type: 'daily_goal_override', day, minutes } : { type: 'goal', day, subject, minutes };
-const clock = (seconds: number) =>
-  [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map((value) => String(value).padStart(2, '0'))
-    .join(':');
-
-function Form({
-  children,
-  submit,
-  reset = false,
-  className = 'inline',
-}: {
-  children: ReactNode;
-  submit: (form: HTMLFormElement) => Promise<boolean>;
-  reset?: boolean;
-  className?: string;
-}) {
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    if ((await submit(form)) && reset) form.reset();
-  }
-  return (
-    <form onSubmit={onSubmit} className={className}>
-      {children}
-    </form>
-  );
-}
-
 function Subjects({ subjects }: { subjects: Subject[] }) {
   return (
     <select name="subject" aria-label="Matéria" required defaultValue="" disabled={!subjects.length}>
@@ -147,8 +118,8 @@ function App() {
   const [alreadyStudying, setAlreadyStudying] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
-  const [tick, setTick] = useState(0);
-  const at = useRef(0);
+  const running = snapshot?.data.active?.started != null && !snapshot.interrupted;
+  const { today, live, resetClock } = useStudyClock(running, snapshot?.elapsed ?? 0);
   const locked = useRef(false);
   const dayHeading = useRef<HTMLHeadingElement>(null);
   const timerHeading = useRef<HTMLHeadingElement>(null);
@@ -159,8 +130,7 @@ function App() {
   const tauri = window.__TAURI__;
 
   function receive(value: Snapshot) {
-    at.current = performance.now();
-    setTick(0);
+    resetClock();
     setSnapshot(value);
   }
 
@@ -184,11 +154,6 @@ function App() {
       void listener.then((remove) => remove()).catch(() => {});
     };
   }, [tauri]);
-
-  useEffect(() => {
-    const interval = window.setInterval(() => setTick(Math.floor((performance.now() - at.current) / 1000)), 200);
-    return () => window.clearInterval(interval);
-  }, []);
 
   useLayoutEffect(() => {
     if ((view === 'plan' || view === 'tasks' || view === 'history') && focusDay.current) {
@@ -296,14 +261,10 @@ function App() {
 
   const { data, interrupted } = snapshot;
   const reviewDays = snapshot.review_days;
-  const today = localToday();
+
   const selected = day ?? today;
   const active = data.active;
   const current = data.sessions.find((s) => s.id === active?.session);
-  const idlePlan = !current;
-  const running = active?.started != null && !interrupted;
-  const live = running ? snapshot.elapsed + tick : 0;
-  const currentAttempt = active?.attempt != null ? current?.attempts[active.attempt] : undefined;
   const subjectName = (id: number) => data.subjects.find((s) => s.id === id)?.name ?? '';
   const {
     sessions: daySessions,
@@ -319,8 +280,6 @@ function App() {
   const subjectGoalsMet = goals.filter(
     ({ subject, minutes }) => dailyGoalStatus(minutes * 60, timeBySubject.get(subject) ?? 0, selected, today) === 'met',
   ).length;
-  const total = (s: Session) => sessionTime(s, data.active, live);
-  const elapsed = current ? total(current) : 0;
   const periodProps = { data, selected, today, live, highlightShiftedStudy };
   const timerState = current
     ? interrupted
@@ -610,132 +569,6 @@ function App() {
     </div>
   );
 
-  const startToggle = data.subjects.length > 0 && (
-    <label className="timer-switch">
-      <input
-        type="checkbox"
-        role="switch"
-        checked={alreadyStudying}
-        onChange={(e) => setAlreadyStudying(e.target.checked)}
-      />
-      <span>Já comecei a estudar</span>
-    </label>
-  );
-
-  const timer = (
-    <section className="timer" data-idle-plan={idlePlan || undefined} aria-labelledby="timer-title">
-      <div className="timer-header">
-        <h2 id="timer-title" ref={timerHeading} tabIndex={-1}>
-          Cronômetro
-        </h2>
-        {current && (
-          <p
-            className="session-state"
-            role="status"
-            data-state={interrupted ? 'interrupted' : running ? 'running' : 'paused'}
-          >
-            {timerState}
-          </p>
-        )}
-      </div>
-      <div className="timer-body">
-        <div className="timer-face">
-          {current && (
-            <div className="timer-subject">
-              <p>{subjectName(current.subject)}</p>
-              {(current.studied_on || current.day !== today) && (
-                <small>
-                  Conta para <time dateTime={current.day}>{dayLabel(current.day)}</time>
-                </small>
-              )}
-            </div>
-          )}
-          <div className="timer-dial">
-            <div className="clock" role="timer" aria-label="Tempo da sessão">
-              {clock(elapsed)}
-            </div>
-            <div className="minute-ruler" aria-hidden="true">
-              <progress value={elapsed % 60} max={60} />
-            </div>
-          </div>
-        </div>
-        {idlePlan && startToggle}
-        {current && (
-          <div className="timer-controls">
-            {interrupted ? (
-              <Form
-                className="timer-form"
-                submit={(form) => act({ type: 'recover', seconds: Number(new FormData(form).get('seconds')) })}
-              >
-                <label>
-                  Tempo estudado no trecho em aberto (segundos)
-                  <input name="seconds" type="number" min="0" max="2678400" required />
-                </label>
-                <button className="primary">Recuperar e pausar</button>
-              </Form>
-            ) : (
-              <>
-                <label>
-                  Exercício atual
-                  <select
-                    value={currentAttempt?.exercise ?? ''}
-                    onChange={(e) => void act({ type: 'select', exercise: Number(e.target.value) || null })}
-                  >
-                    <option value="">Sem exercício</option>
-                    {data.exercises
-                      .filter((e) => e.subject === current.subject)
-                      .map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.title}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                {currentAttempt && (
-                  <div className="attempt-time between">
-                    <span>
-                      Neste exercício <strong className="figures">{duration(currentAttempt.seconds + live)}</strong>
-                    </span>
-                    {data.exercises.find((e) => e.id === currentAttempt.exercise)?.done == null && (
-                      <button
-                        onClick={() =>
-                          void act({
-                            type: 'toggle_exercise',
-                            id: currentAttempt.exercise,
-                            day: current.studied_on ? today : current.day,
-                          })
-                        }
-                      >
-                        Marcar concluído
-                      </button>
-                    )}
-                  </div>
-                )}
-                <div className="inline timer-actions">
-                  <button className="primary" onClick={() => void act({ type: running ? 'pause' : 'resume' })}>
-                    {running ? 'Pausar' : 'Retomar'}
-                  </button>
-                  <button onClick={() => void completeSession()}>Finalizar</button>
-                  {data.subjects.length > 1 && (
-                    <button
-                      className="text-action"
-                      onClick={(event) => {
-                        event.currentTarget.focus();
-                        openEditor({ kind: 'switch_subject', subject: current.subject });
-                      }}
-                    >
-                      Trocar matéria…
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-
   return (
     <main className="shell">
       <header className="top">
@@ -890,7 +723,21 @@ function App() {
               <div className="study-desk">
                 <div className="surface study-summary">{daySummary}</div>
                 <div className="surface study-panel">
-                  {timer}
+                  <StudyTimer
+                    data={data}
+                    current={current}
+                    today={today}
+                    running={running}
+                    interrupted={interrupted}
+                    live={live}
+                    timerState={timerState}
+                    timerHeading={timerHeading}
+                    alreadyStudying={alreadyStudying}
+                    setAlreadyStudying={setAlreadyStudying}
+                    act={act}
+                    finish={() => void completeSession()}
+                    switchSubject={(subject) => openEditor({ kind: 'switch_subject', subject })}
+                  />
                   <StudySubjects
                     subjects={data.subjects}
                     goals={goals}
