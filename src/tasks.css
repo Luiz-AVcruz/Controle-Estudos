@@ -300,3 +300,135 @@
     padding-inline: 0;
   }
 }
+.task-add,
+.group-header,
+.group-toggle {
+  display: flex;
+  align-items: center;
+}
+.task-add {
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.task-list .task-grip summary {
+  inline-size: 24px;
+  padding: 0;
+}
+.task-grip .item-options {
+  min-width: 0;
+  width: min(15rem, 72cqi);
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.task-grip summary[data-dragging],
+.task-grip[open] summary {
+  background: var(--calendar-selected);
+}
+.task-list [data-drop] {
+  position: relative;
+}
+.task-list [data-drop]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--green);
+  pointer-events: none;
+  z-index: 1;
+}
+.task-list [data-drop='before']::after {
+  top: -1px;
+}
+.task-list [data-drop='after']::after {
+  bottom: -1px;
+}
+.group-header {
+  background: var(--timer-paper);
+  border-radius: 4px;
+  gap: 0.45rem;
+  padding: 0 0.14rem;
+}
+.task-group + .task-group,
+.task-group + .task-completed {
+  margin-top: 0.65rem;
+}
+.group-toggle {
+  flex: 1;
+  gap: 0.65rem;
+  color: var(--green);
+  padding: 0.5rem 0.55rem;
+  font-weight: 600;
+  border: 0;
+  text-align: left;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.group-toggle small {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-weight: 400;
+}
+.group-toggle::before {
+  content: '';
+  width: 0.4rem;
+  height: 0.4rem;
+  flex: none;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.group-toggle[aria-expanded='true']::before {
+  transform: rotate(45deg) translateY(-2px);
+}
+.task-group .task-entry:first-of-type .planned-item,
+.group-header + .task-entry .planned-item {
+  border-top: none;
+}
+.task-steps {
+  margin: -0.32rem 0 0.58rem 4.7rem;
+}
+.task-steps summary,
+.step-editor summary {
+  color: var(--green);
+  font-size: 0.9rem;
+}
+.task-steps > div {
+  border-left: 1px solid var(--rule);
+  padding-left: 0.8rem;
+}
+.task-list .task-steps .check {
+  min-height: 2rem;
+  padding: 0.2rem 0;
+  gap: 0.6rem;
+  font-size: 0.94rem;
+}
+.task-list .task-steps input {
+  width: 0.96rem;
+  height: 0.96rem;
+}
+.step-editor summary {
+  font-size: 1rem;
+}
+.step-editor textarea {
+  line-height: 1.5;
+  color: var(--ink);
+  font-weight: 400;
+  font-size: 1rem;
+}
+.step-editor[open] summary {
+  margin-bottom: 0.3rem;
+}
+@container task-list (max-width: 30rem) {
+  .task-add {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .task-list .planned-item {
+    gap: 0.22rem;
+  }
+  .task-steps {
+    margin-left: 2rem;
+  }
+}

@@ -22,6 +22,8 @@ import {
   studyReport,
   subjectStudy,
   tasksOn,
+  moveId,
+  taskOrder,
 } from '../src/study.ts';
 
 const empty = { subjects: [], goals: [], exercises: [], planned: [], tasks: [], sessions: [], active: null };
@@ -495,4 +497,37 @@ test('horário do afazer aceita digitação com ou sem dois-pontos e distingue v
   assert.equal(parseTaskTime('9:05'), '09:05');
   assert.equal(parseTaskTime('23:59'), '23:59');
   for (const bad of ['9', '9:5', '12:', '12:60', '24:00', '12345', '9a45']) assert.equal(parseTaskTime(bad), undefined);
+});
+
+test('ordenação manual conserva tarefas de outras datas e inclui as recorrentes', () => {
+  const day = '2026-12-12';
+  const single = { id: 1, title: 'Consulta', day, done: false, timing: { time: '11:00' } };
+  const data = {
+    ...empty,
+    tasks: [single, { ...single, id: 2, day: '2026-12-15' }],
+    routines: [
+      {
+        id: 3,
+        start: day,
+        title: 'Escovar',
+        weekdays: [6, 7],
+        done: [],
+        skipped: [],
+        timing: { time: '07:30' },
+        category: 4,
+        steps: ['Manhã', 'Noite'],
+        checked: { [day]: [0] },
+      },
+    ],
+  };
+  const order = taskOrder(data);
+  assert.deepEqual(order, [3, 1, 2]);
+  data.task_order = moveId(order, 1, 3, false);
+  assert.deepEqual(data.task_order, [1, 3, 2]);
+  assert.deepEqual(
+    tasksOn(data, day).map((t) => t.id),
+    [1, 3],
+  );
+  assert.deepEqual(tasksOn(data, day)[1].checked[day], [0]);
+  assert.deepEqual(moveId(data.task_order, 1, 2, true), [3, 2, 1]);
 });

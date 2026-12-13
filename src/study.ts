@@ -13,7 +13,9 @@ export type Session = {
   note?: string;
 };
 export type TaskTiming = { time: string | null; notify: boolean };
-export type DailyTask = {
+export type Category = { id: number; name: string };
+type TaskDetails = { category?: number | null; steps?: string[]; checked?: Record<Day, number[]> };
+export type DailyTask = TaskDetails & {
   id: number;
   day: Day;
   title: string;
@@ -30,7 +32,9 @@ export type Data = {
   daily_goal_overrides?: { day: Day; minutes: number }[];
   exercises: Exercise[];
   planned: { day: Day; exercise: number }[];
-  routines?: {
+  categories?: Category[];
+  task_order?: number[];
+  routines?: (TaskDetails & {
     timing?: TaskTiming;
     id: number;
     title: string;
@@ -39,7 +43,7 @@ export type Data = {
     weekdays: number[];
     done: Day[];
     skipped: Day[];
-  }[];
+  })[];
   tasks: DailyTask[];
   sessions: Session[];
   active: { session: number; attempt: number | null; started: number | null } | null;
@@ -267,14 +271,49 @@ function carriedTo(task: DailyTask, day: Day, today: Day) {
   return task.carry && task.day < day && day <= (task.completed_on ?? today);
 }
 
-export function tasksOn(data: Data, day: Day, today = localToday()): DailyTask[] {
+export function taskOccurrences(data: Data, day: Day, today: Day): DailyTask[] {
   const singles = data.tasks
     .filter((task) => task.day === day || carriedTo(task, day, today))
     .map((task) => (task.completed_on && day < task.completed_on ? { ...task, done: false } : task));
   const repeated = (data.routines ?? [])
     .filter((rule) => occurs(rule, day))
-    .map(({ id, title, weekdays, done, timing }) => ({ id, title, weekdays, day, timing, done: done.includes(day) }));
-  return [...singles, ...repeated].sort((a, b) => (a.timing?.time ?? '24:00').localeCompare(b.timing?.time ?? '24:00'));
+    .map(({ id, title, weekdays, done, timing, category, steps, checked }) => ({
+      id,
+      title,
+      weekdays,
+      day,
+      timing,
+      category,
+      steps,
+      checked,
+      done: done.includes(day),
+    }));
+  return [...singles, ...repeated];
+}
+
+export function tasksOn(data: Data, day: Day, today = localToday()): DailyTask[] {
+  const items = taskOccurrences(data, day, today);
+  if (!data.task_order?.length) return items.sort(byTime);
+  const rank = new Map(data.task_order.map((id, index) => [id, index]));
+  return items.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+}
+
+function byTime(a: { timing?: TaskTiming }, b: { timing?: TaskTiming }) {
+  return (a.timing?.time ?? '24:00').localeCompare(b.timing?.time ?? '24:00');
+}
+
+export function taskOrder(data: Data) {
+  return data.task_order?.length
+    ? data.task_order
+    : [...data.tasks, ...(data.routines ?? [])].sort(byTime).map((t) => t.id);
+}
+
+export function moveId(ids: number[], id: number, target: number | null, after: boolean) {
+  if (id === target) return ids;
+  const rest = ids.filter((value) => value !== id);
+  const index = target === null ? rest.length : rest.indexOf(target) + Number(after);
+  rest.splice(index, 0, id);
+  return rest;
 }
 
 export function dayStudy(data: Data, day: Day, live: number) {

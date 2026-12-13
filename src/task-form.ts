@@ -5,6 +5,8 @@ type TaskForm =
   { kind: 'task'; day: Day; fromReview?: string } | { kind: 'rename_task' | 'edit_routine'; task: DailyTask };
 
 export type TaskEditor =
+  | { kind: 'category' }
+  | { kind: 'rename_category' | 'delete_category'; id: number; title: string }
   | TaskForm
   | {
       kind: 'move_task' | 'delete_task' | 'skip_routine' | 'end_routine';
@@ -13,8 +15,16 @@ export type TaskEditor =
       title: string;
     };
 
-export type TaskToggle = { type: 'toggle_task' | 'toggle_routine'; id: number; day: Day };
-export type TaskSubmission = { title: string; timing: TaskTiming } & (
+export type OrganizationAction =
+  | { type: 'category'; name: string }
+  | { type: 'rename_category'; id: number; name: string }
+  | { type: 'delete_category'; id: number }
+  | { type: 'reorder_categories'; ids: number[] }
+  | { type: 'reorder_tasks'; ids: number[]; id: number; category: number | null };
+export type TaskToggle =
+  | { type: 'toggle_task_step' | 'toggle_routine_step'; id: number; day: Day; index: number }
+  | { type: 'toggle_task' | 'toggle_routine'; id: number; day: Day };
+export type TaskSubmission = { title: string; timing: TaskTiming; category: number | null; steps: string[] } & (
   | { type: 'task'; day: Day; carry: boolean }
   | { type: 'add_routine'; start: Day; weekdays: number[] }
   | { type: 'rename_task'; id: number; carry: boolean }
@@ -32,6 +42,11 @@ export function taskSubmission(
   const time = parseTaskTime(String(values.get('time') ?? ''));
   if (time === undefined) return { field: 'time', error: 'Use um horário de 00:00 a 23:59 ou deixe o campo vazio.' };
   const fields = {
+    category: Number(values.get('category')) || null,
+    steps: String(values.get('steps') ?? '')
+      .split(/\r?\n/)
+      .map((step) => step.trim())
+      .filter(Boolean),
     title: String(values.get('title') ?? ''),
     timing: { time, notify: time !== null && values.has('notify') },
   };

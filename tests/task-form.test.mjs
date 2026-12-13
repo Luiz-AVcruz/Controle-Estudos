@@ -13,7 +13,7 @@ function fields() {
 test('um afazer pontual leva o horário e o aviso somente quando definidos', () => {
   const form = fields();
   form.set('carry', '1');
-  const task = { type: 'task', title: 'Caminhar', day: create.day, carry: true };
+  const task = { type: 'task', category: null, steps: [], title: 'Caminhar', day: create.day, carry: true };
   assert.deepEqual(taskSubmission(create, form), { ...task, timing: { time: null, notify: false } });
   form.set('time', '815');
   form.set('notify', 'on');
@@ -30,6 +30,8 @@ test('repetir em dias selecionados exige dias e descarta opções de pontuais', 
   form.append('weekday', '3');
   assert.deepEqual(taskSubmission(create, form), {
     type: 'add_routine',
+    category: null,
+    steps: [],
     title: 'Caminhar',
     start: create.day,
     weekdays: [1, 3],
@@ -44,5 +46,21 @@ test('editar uma rotina não cria outra nem exige uma nova data', () => {
   const form = fields();
   form.delete('destination');
   const action = taskSubmission({ kind: 'edit_routine', task: { id: 3 } }, form);
-  assert.deepEqual(action, { type: 'edit_routine', id: 3, title: 'Caminhar', timing: { time: null, notify: false } });
+  assert.deepEqual(action, {
+    type: 'edit_routine',
+    category: null,
+    steps: [],
+    id: 3,
+    title: 'Caminhar',
+    timing: { time: null, notify: false },
+  });
+});
+
+test('envia categoria e etapas na ordem digitada, sem linhas vazias', () => {
+  const form = fields();
+  form.set('category', '3');
+  form.set('steps', ' Manhã \n\n Depois do almoço\r\nNoite ');
+  const result = taskSubmission(create, form);
+  assert.equal(result.category, 3);
+  assert.deepEqual(result.steps, ['Manhã', 'Depois do almoço', 'Noite']);
 });

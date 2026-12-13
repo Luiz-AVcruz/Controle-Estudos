@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { MAX_DAY, MIN_DAY, dayLabel, fullDayLabel, parseTaskTime, shift, startOfWeek, tasksOn } from './study';
-import type { Day, Data, DailyTask } from './study';
+import { MAX_DAY, MIN_DAY, dayLabel, fullDayLabel, parseTaskTime, shift, startOfWeek, taskOccurrences } from './study';
+import type { Day, Data, DailyTask, Category } from './study';
+import { Grip } from './task-order';
 import { ItemActions } from './planned-items';
-import type { TaskEditor, TaskToggle } from './task-form';
+import type { TaskEditor, TaskToggle, OrganizationAction } from './task-form';
 import './tasks.css';
 
 const days = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
@@ -14,6 +15,7 @@ function repeatLabel(weekdays: number[]) {
 }
 
 export function TaskList({
+  data,
   tasks,
   selected,
   compact,
@@ -22,13 +24,14 @@ export function TaskList({
   openEditor,
   act,
 }: {
+  data: Data;
   tasks: DailyTask[];
   selected: Day;
   compact: boolean;
   taskHeading: RefObject<HTMLHeadingElement | null>;
   busy: boolean;
   openEditor: (editor: TaskEditor) => void;
-  act: (action: TaskToggle) => Promise<boolean>;
+  act: (action: TaskToggle | OrganizationAction) => Promise<boolean>;
 }) {
   const taskFocus = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -40,52 +43,174 @@ export function TaskList({
   }, [busy]);
 
   const pending = tasks.filter((task) => !task.done);
+  const pendingIds = pending.map((task) => task.id);
   const done = tasks.filter((task) => task.done);
   const pendingCount = pending.length;
-  function render(task: DailyTask) {
+  const categories = data.categories ?? [];
+  const categoryIds = categories.map((c) => c.id);
+  function render(task: DailyTask, neighbors: number[]) {
+    const steps = task.steps ?? [];
+    const locked = !!task.completed_on && task.completed_on > selected;
+    const checked = task.checked?.[task.weekdays ? selected : task.day] ?? [];
+
     return (
-      <div className="planned-item" key={task.id}>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={task.done}
-            disabled={!!task.completed_on && task.completed_on > selected}
-            onChange={(event) => {
-              const input = event.currentTarget;
-              if (input.matches(':focus-visible')) {
-                const row = input.closest('.planned-item');
-                const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
-                taskFocus.current =
-                  neighbor?.querySelector<HTMLElement>('input:not(:disabled),summary,button') ?? taskHeading.current;
-              }
-              void act(
-                task.weekdays
-                  ? { type: 'toggle_routine', day: selected, id: task.id }
-                  : { type: 'toggle_task', day: selected, id: task.id },
-              );
-            }}
-          />
-          <TaskContent task={task} day={selected} />
-        </label>
-        {task.weekdays ? (
-          <ItemActions
-            title={task.title}
-            rename={() => openEditor({ kind: 'edit_routine', task })}
-            skip={() => openEditor({ kind: 'skip_routine', day: selected, id: task.id, title: task.title })}
-            removeLabel="Encerrar repetição"
-            remove={() => openEditor({ kind: 'end_routine', day: selected, id: task.id, title: task.title })}
-          />
-        ) : (
-          <ItemActions
-            title={task.title}
-            rename={() => openEditor({ kind: 'rename_task', task })}
-            move={() => openEditor({ kind: 'move_task', id: task.id, day: task.day, title: task.title })}
-            removeLabel="Excluir"
-            remove={() => openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })}
-          />
+      <div className="task-entry" data-task={task.done ? undefined : task.id} key={task.id}>
+        <div className="planned-item">
+          {!task.done && (pending.length > 1 || categories.length > 0) && (
+            <Grip
+              data={data}
+              kind="task"
+              id={task.id}
+              name={task.title}
+              group={task.category ?? null}
+              neighbors={neighbors}
+              act={act}
+            />
+          )}
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={task.done}
+              disabled={locked}
+              ref={(input) => {
+                if (input) input.indeterminate = !task.done && checked.length > 0;
+              }}
+              onChange={(event) => {
+                const input = event.currentTarget;
+                if (input.matches(':focus-visible')) {
+                  const row = input.closest('.task-entry');
+                  const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+                  taskFocus.current =
+                    neighbor?.querySelector<HTMLElement>('input:not(:disabled),.item-trigger,.group-toggle') ??
+                    taskHeading.current;
+                }
+                void act(
+                  task.weekdays
+                    ? { type: 'toggle_routine', day: selected, id: task.id }
+                    : { type: 'toggle_task', day: selected, id: task.id },
+                );
+              }}
+            />
+            <TaskContent task={task} day={selected} />
+          </label>
+          {task.weekdays ? (
+            <ItemActions
+              title={task.title}
+              rename={() => openEditor({ kind: 'edit_routine', task })}
+              skip={() => openEditor({ kind: 'skip_routine', day: selected, id: task.id, title: task.title })}
+              removeLabel="Encerrar repetição"
+              remove={() => openEditor({ kind: 'end_routine', day: selected, id: task.id, title: task.title })}
+            />
+          ) : (
+            <ItemActions
+              title={task.title}
+              rename={() => openEditor({ kind: 'rename_task', task })}
+              move={() => openEditor({ kind: 'move_task', id: task.id, day: task.day, title: task.title })}
+              removeLabel="Excluir"
+              remove={() => openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })}
+            />
+          )}
+        </div>
+        {steps.length > 0 && (
+          <details className="task-steps" open={!task.done}>
+            <summary>
+              <span>
+                <span className="sr-only">{task.title}, </span>Etapas · {task.done ? steps.length : checked.length} de{' '}
+                {steps.length}
+              </span>
+            </summary>
+            <div>
+              {steps.map((name, index) => (
+                <label key={index} className="check">
+                  <input
+                    type="checkbox"
+                    disabled={locked}
+                    checked={task.done || checked.includes(index)}
+                    onChange={(event) => {
+                      const box = event.currentTarget;
+                      if (box.matches(':focus-visible')) {
+                        const finishes = !task.done && box.checked && checked.length + 1 === steps.length;
+                        taskFocus.current = finishes || task.done ? taskHeading.current : box;
+                      }
+                      void act({
+                        type: task.weekdays ? 'toggle_routine_step' : 'toggle_task_step',
+                        id: task.id,
+                        day: selected,
+                        index,
+                      });
+                    }}
+                  />
+                  <span className="item-title">
+                    <span className="sr-only">{task.title}, </span>
+                    {name}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </details>
         )}
       </div>
     );
+  }
+
+  function section(category: Category | null) {
+    const group = category?.id ?? null;
+    const items = pending.filter((item) => (item.category ?? null) === group);
+    const ids = items.map((t) => t.id);
+    const label = category?.name ?? 'Sem categoria';
+    const key = 'horas.category.' + (group ?? 'none');
+    return (
+      <div data-group={group ?? 0} key={key} className="task-group">
+        <div className="group-header">
+          {category && categories.length > 1 && (
+            <Grip
+              data={data}
+              kind="category"
+              group={group}
+              id={category.id}
+              name={label}
+              neighbors={categoryIds}
+              act={act}
+            />
+          )}
+          <button
+            type="button"
+            className="group-toggle"
+            aria-expanded={!folded.has(key)}
+            onClick={() => toggleGroup(key)}
+          >
+            <span>{label}</span> <small>{items.length}</small>
+          </button>
+          {category && (
+            <ItemActions
+              title={label}
+              rename={() => openEditor({ kind: 'rename_category', id: category.id, title: label })}
+              removeLabel="Excluir"
+              remove={() => openEditor({ kind: 'delete_category', id: category.id, title: label })}
+            />
+          )}
+        </div>
+        {!folded.has(key) && items.map((task) => render(task, ids))}
+      </div>
+    );
+  }
+
+  const [folded, setFolded] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem('horas.folded') ?? '[]'));
+    } catch {
+      return new Set();
+    }
+  });
+  function toggleGroup(key: string) {
+    const next = new Set(folded);
+    if (!next.delete(key)) next.add(key);
+    setFolded(next);
+    try {
+      localStorage.setItem('horas.folded', JSON.stringify([...next]));
+    } catch {
+      /* Disponível nesta janela. */
+    }
   }
 
   return (
@@ -99,20 +224,32 @@ export function TaskList({
             </small>
           )}
         </h3>
-        <button
-          type="button"
-          className={compact ? 'text-action add-action' : 'primary add-action'}
-          onClick={() => openEditor({ kind: 'task', day: selected })}
-        >
-          Novo afazer
-        </button>
+        <div className="task-add">
+          <button type="button" className="text-action" onClick={() => openEditor({ kind: 'category' })}>
+            Nova categoria
+          </button>
+          <button
+            type="button"
+            className={compact ? 'text-action add-action' : 'primary add-action'}
+            onClick={() => openEditor({ kind: 'task', day: selected })}
+          >
+            Novo afazer
+          </button>
+        </div>
       </div>
-      {!tasks.length && <p className="muted">Nenhum afazer planejado.</p>}
-      {pending.map(render)}
+      {!tasks.length && !categories.length && <p className="muted">Nenhum afazer planejado.</p>}
+      {categories.length ? (
+        <>
+          {categories.map(section)}
+          {section(null)}
+        </>
+      ) : (
+        <div data-group={0}>{pending.map((task) => render(task, pendingIds))}</div>
+      )}
       {done.length > 0 && (
         <details className="task-completed" open>
           <summary>Concluídos ({done.length})</summary>
-          {done.map(render)}
+          {done.map((task) => render(task, []))}
         </details>
       )}
     </section>
@@ -167,7 +304,17 @@ function TaskContent({ task, day }: { task: DailyTask; day: Day }) {
   );
 }
 
-export function TaskFields({ day, initial, task }: { day: Day; initial?: string; task?: DailyTask }) {
+export function TaskFields({
+  categories,
+  day,
+  initial,
+  task,
+}: {
+  categories: Category[];
+  day: Day;
+  initial?: string;
+  task?: DailyTask;
+}) {
   const [frequency, setFrequency] = useState('once');
   const [time, setTime] = useState(task?.timing?.time ?? '');
   const [notify, setNotify] = useState(task?.timing?.notify ?? false);
@@ -180,6 +327,19 @@ export function TaskFields({ day, initial, task }: { day: Day; initial?: string;
         Nome
         <input name="title" maxLength={160} defaultValue={task?.title ?? initial} required />
       </label>
+      {categories.length > 0 && (
+        <label>
+          Categoria
+          <select name="category" defaultValue={task?.category ?? ''}>
+            <option value="">Sem categoria</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="task-schedule">
         {!task && (
           <label>
@@ -268,6 +428,18 @@ export function TaskFields({ day, initial, task }: { day: Day; initial?: string;
           </span>
         </label>
       )}
+      <details className="step-editor" open={!!task?.steps?.length}>
+        <summary>Etapas</summary>
+        <label>
+          Uma etapa por linha
+          <textarea
+            name="steps"
+            rows={3}
+            defaultValue={task?.steps?.join('\n')}
+            placeholder={'Manhã\nDepois do almoço\nAntes de dormir'}
+          />
+        </label>
+      </details>
     </>
   );
 }
@@ -288,7 +460,7 @@ export function TaskWeek({
     <div className="task-week" role="group" aria-label="Afazeres da semana">
       {days.map((name, i) => {
         const date = shift(start, i);
-        const items = tasksOn(data, date, today);
+        const items = taskOccurrences(data, date, today);
         const done = items.filter((item) => item.done).length;
         return (
           <button

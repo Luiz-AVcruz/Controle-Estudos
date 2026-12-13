@@ -35,7 +35,14 @@ import type { Data, Day, Session, Subject } from './study';
 import './style.css';
 import './themes.css';
 import { TaskWeek, TaskFields, TaskList } from './tasks';
-import { taskSubmission, isTaskForm, type TaskEditor, type TaskToggle, type TaskSubmission } from './task-form';
+import {
+  taskSubmission,
+  isTaskForm,
+  type TaskEditor,
+  type OrganizationAction,
+  type TaskToggle,
+  type TaskSubmission,
+} from './task-form';
 
 const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url).href;
 
@@ -58,6 +65,7 @@ type Action =
   | { type: 'daily_goal_override'; day: Day; minutes: number | null }
   | { type: 'goal_schedule'; subject?: number; month?: Day; weekdays: number[] | null }
   | { type: 'move_subject'; id: number; before: number | null }
+  | OrganizationAction
   | TaskSubmission
   | TaskToggle
   | { type: 'skip_routine' | 'end_routine'; day: Day; id: number }
@@ -290,7 +298,10 @@ function App() {
     : 'Sem sessão';
   const reusable = data.exercises.filter((e) => !dayExercises.includes(e));
   const deleting =
-    editor?.kind === 'delete_task' || editor?.kind === 'delete_exercise' || editor?.kind === 'delete_session';
+    editor?.kind === 'delete_category' ||
+    editor?.kind === 'delete_task' ||
+    editor?.kind === 'delete_exercise' ||
+    editor?.kind === 'delete_session';
 
   async function startSession(subject: number, initialSeconds: number, day?: Day) {
     if (!(await act({ type: 'start', subject, initial_seconds: initialSeconds, day }))) return false;
@@ -394,6 +405,15 @@ function App() {
       case 'reuse':
         action = { type: 'plan_exercise', day: editor.day, id: Number(get('id')) };
         break;
+      case 'category':
+        action = { type: 'category', name: title };
+        break;
+      case 'rename_category':
+        action = { type: 'rename_category', id: editor.id, name: title };
+        break;
+      case 'delete_category':
+        action = { type: 'delete_category', id: editor.id };
+        break;
       case 'task':
       case 'rename_task':
       case 'edit_routine': {
@@ -458,6 +478,7 @@ function App() {
     if (
       editor.kind === 'end_routine' ||
       editor.kind === 'skip_routine' ||
+      editor.kind === 'delete_category' ||
       editor.kind === 'delete_task' ||
       editor.kind === 'move_task'
     )
@@ -478,6 +499,7 @@ function App() {
   const taskList = (
     <TaskList
       key={selected}
+      data={data}
       tasks={tasks}
       selected={selected}
       compact={view !== 'tasks'}
@@ -939,7 +961,7 @@ function App() {
         aria-describedby={editor?.kind === 'confirm_study_day' ? 'study-day-explanation' : undefined}
         onClose={() => {
           if (editor?.kind === 'finish_note') timerHeading.current?.focus();
-          if (editor?.kind === 'goal' || isTaskForm(editor?.kind)) setError('');
+          setError('');
           setEditor(undefined);
         }}
         onCancel={(event) => {
@@ -959,6 +981,9 @@ function App() {
                     reuse: 'Reaproveitar exercício',
                     skip_routine: 'Retirar deste dia?',
                     end_routine: 'Encerrar repetição?',
+                    category: 'Nova categoria',
+                    rename_category: 'Renomear categoria',
+                    delete_category: 'Excluir categoria?',
                     task: 'Novo afazer',
                     delete_exercise: 'Excluir exercício?',
                     delete_task: 'Excluir afazer?',
@@ -1043,6 +1068,13 @@ function App() {
                   </p>
                   <p>O tempo da sessão e de suas tentativas será excluído.</p>
                 </>
+              ) : editor.kind === 'delete_category' ? (
+                <p>Excluir “{editor.title}”? Os afazeres ficarão sem categoria.</p>
+              ) : editor.kind === 'rename_category' ? (
+                <label>
+                  Nome
+                  <input name="title" maxLength={160} defaultValue={editor.title} required />
+                </label>
               ) : editor.kind === 'skip_routine' ? (
                 <p>
                   “{editor.title}” será retirado apenas de {dayLabel(editor.day)}, inclusive se já estiver concluído.
@@ -1055,7 +1087,7 @@ function App() {
               ) : editor.kind === 'delete_task' || editor.kind === 'delete_exercise' ? (
                 <p>“{editor.title}” será excluído.</p>
               ) : editor.kind === 'rename_task' || editor.kind === 'edit_routine' ? (
-                <TaskFields task={editor.task} day={editor.task.day} />
+                <TaskFields categories={data.categories ?? []} task={editor.task} day={editor.task.day} />
               ) : editor.kind === 'rename_exercise' ? (
                 <>
                   <label>
@@ -1147,7 +1179,7 @@ function App() {
                   }}
                 />
               ) : editor.kind === 'task' ? (
-                <TaskFields day={editor.day} initial={editor.fromReview} />
+                <TaskFields categories={data.categories ?? []} day={editor.day} initial={editor.fromReview} />
               ) : editor.kind === 'reuse' ? (
                 <label>
                   Exercício
