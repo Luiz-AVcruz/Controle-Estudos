@@ -645,7 +645,8 @@ function App() {
             <Calendar
               {...periodProps}
               destination={calendarDestination}
-              openDay={(date) => openDate(date, calendarDestination)}
+              openDay={openDate}
+              tasksTab={showTasks}
               reviewDays={reviewDays}
               openReview={openReview}
             />

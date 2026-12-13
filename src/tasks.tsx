@@ -10,8 +10,7 @@ import {
   parseTaskTime,
   shift,
   startOfWeek,
-  taskOccurrences,
-  studyProgress,
+  calendarTasks,
   duration,
 } from './study';
 import type { Category, Day, Data, GoalTask, DailyTask, TaskStep, TaskTiming } from './study';
@@ -632,8 +631,7 @@ export function TaskWeek({
     <div className="task-week" role="group" aria-label="Afazeres da semana">
       {days.map((name, i) => {
         const date = shift(start, i);
-        const items = [...taskOccurrences(data, date, today), ...studyProgress(data, date, live).goalTasks];
-        const done = items.filter((item) => item.done).length;
+        const { done, total } = calendarTasks(data, date, today, live);
         return (
           <button
             key={date}
@@ -641,14 +639,14 @@ export function TaskWeek({
             aria-pressed={selected === date}
             aria-current={today === date ? 'date' : undefined}
             disabled={date < MIN_DAY || date > MAX_DAY}
-            aria-label={fullDayLabel(date) + ', ' + done + ' de ' + items.length + ' afazeres concluídos'}
+            aria-label={fullDayLabel(date) + ', ' + done + ' de ' + total + ' afazeres concluídos'}
             onClick={() => select(date)}
           >
             <span className="task-date">
               <span>{today === date ? 'Hoje' : name.slice(0, 3)}</span>
               <strong>{Number(date.slice(-2))}</strong>
             </span>
-            <span className="task-total">{items.length ? done + '/' + items.length : '–'}</span>
+            <span className="task-total">{total ? done + '/' + total : '–'}</span>
           </button>
         );
       })}

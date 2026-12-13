@@ -409,19 +409,17 @@ export function calendarActivity(data: Data, range: Range, live: number) {
   }
 
   const plannedDays = new Set<Day>();
-  for (const entries of [data.goals.filter((goal) => goal.minutes > 0), data.planned, data.tasks]) {
+  for (const entries of [data.goals.filter((goal) => goal.minutes > 0), data.planned]) {
     for (const { day } of entries) {
       if (contains(range, day)) plannedDays.add(day);
     }
   }
-  if (data.routines?.length || data.tasks.some((task) => task.carry)) {
-    const today = localToday();
-    for (let day = range.start; day < range.end; day = shift(day, 1)) {
-      if (data.routines?.some((rule) => occurs(rule, day)) || data.tasks.some((task) => carriedTo(task, day, today)))
-        plannedDays.add(day);
-    }
-  }
   return { plannedDays, timeByDay };
+}
+
+export function calendarTasks(data: Data, day: Day, today: Day, live: number) {
+  const items = [...taskOccurrences(data, day, today), ...studyProgress(data, day, live).goalTasks];
+  return { done: items.filter((item) => item.done).length, total: items.length };
 }
 
 export function studyReport(data: Data, range: Range, live: number, subjectId?: number) {

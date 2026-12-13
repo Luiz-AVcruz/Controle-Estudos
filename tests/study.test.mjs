@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   calendarActivity,
+  calendarTasks,
   categoryOrder,
   categoryLayout,
   STUDY_GROUP,
@@ -322,7 +323,7 @@ test('monthly chart weeks only contain days of the displayed month', () => {
   assert.deepEqual(days.at(-1), { start: '2025-01-05', end: '2025-01-06' });
 });
 
-test('the calendar marks every kind of plan and sums only the study done on each day', () => {
+test('the calendar marks study plans and sums only the study done on each day', () => {
   const data = {
     ...empty,
     goals: [{ day: '2025-01-01', subject: 1, minutes: 45 }],
@@ -337,8 +338,39 @@ test('the calendar marks every kind of plan and sums only the study done on each
     active: { session: 3, attempt: null, started: 1 },
   };
   const { plannedDays, timeByDay } = calendarActivity(data, periodRange('2025-01-01', 'month'), 20);
-  assert.deepEqual([...plannedDays], ['2025-01-01', '2025-01-02', '2025-01-03']);
+  assert.deepEqual([...plannedDays], ['2025-01-01', '2025-01-02']);
   assert.deepEqual([...timeByDay], [['2025-01-02', 120]]);
+});
+
+test('calendar task counts include dated tasks, recurring tasks, and manually completed study goals', () => {
+  const day = '2026-12-13';
+  const data = {
+    ...empty,
+    subjects: [
+      { id: 1, name: 'Piano' },
+      { id: 2, name: 'Canto' },
+    ],
+    daily_goal_defaults: [
+      { day, minutes: 30 },
+      { day, subject: 1, minutes: 15 },
+    ],
+    goals: [{ day, subject: 2, minutes: 20 }],
+    goal_completions: [{ day, subject: 2, minutes: 20 }],
+    tasks: [
+      { id: 1, day, title: 'Separar material', done: true },
+      { id: 2, day, title: 'Revisar notas', done: false },
+      { id: 3, day: '2026-12-14', title: 'Outra data', done: true },
+    ],
+    routines: [
+      { id: 4, title: 'Alongar', start: day, weekdays: [7], done: [day], skipped: [] },
+      { id: 5, title: 'Caminhar', start: day, weekdays: [1], done: [], skipped: [] },
+    ],
+    sessions: [{ id: 6, day, subject: 1, attempts: [], other: 800 }],
+    active: { session: 6, attempt: null, started: 1 },
+  };
+
+  assert.deepEqual(calendarTasks(data, day, day, 100), { done: 4, total: 6 });
+  assert.deepEqual(calendarTasks(data, '2026-12-14', day, 0), { done: 1, total: 4 });
 });
 
 test('tracking counts sessions, distinct exercises and days across week and month boundaries', () => {
@@ -447,7 +479,7 @@ test('subjects remain selectable when a period has no study', () => {
   });
 });
 
-test('afazeres recorrentes respeitam os dias escolhidos, exceções e encerramento sem somar estudo', () => {
+test('afazeres recorrentes respeitam os dias escolhidos, exceções e encerramento sem marcar estudo planejado', () => {
   const data = {
     ...empty,
     tasks: [{ id: 1, day: '2026-12-14', title: 'Comprar pão', done: false }],
@@ -473,7 +505,9 @@ test('afazeres recorrentes respeitam os dias escolhidos, exceções e encerramen
   assert.equal(day.studyTime, 0);
   assert.equal(dayStudy(data, '2026-12-21', 0).tasks[0].done, false);
   const { plannedDays } = calendarActivity(data, { start: '2026-12-01', end: '2027-01-01' }, 0);
-  assert.deepEqual([...plannedDays], [first, '2026-12-21']);
+  assert.deepEqual([...plannedDays], []);
+  assert.deepEqual(calendarTasks(data, first, '2026-12-13', 0), { done: 1, total: 2 });
+  assert.deepEqual(calendarTasks(data, '2026-12-16', '2026-12-13', 0), { done: 0, total: 0 });
 });
 
 test('pontual fica no dia original ou acompanha os dias até a conclusão', () => {

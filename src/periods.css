@@ -69,6 +69,29 @@
 .calendar-layout > .period-view {
   min-width: 0;
 }
+.calendar-filters,
+.calendar-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 1.1rem;
+}
+.calendar-values {
+  width: 100%;
+  justify-content: space-between;
+  gap: 0.1rem 0.3rem;
+}
+.calendar-count {
+  color: var(--muted);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.preview-task-total {
+  border-top: 1px solid var(--rule);
+  margin-top: 0.8rem;
+  padding-top: 0.7rem;
+  font-weight: 600;
+}
 .calendar-side {
   display: grid;
   gap: 1rem;
@@ -522,6 +545,9 @@
   .calendar-day {
     min-height: 3.7rem;
     padding-inline: 0.2rem;
+  }
+  .calendar-grid[data-combined] .calendar-day {
+    min-height: 4.9rem;
   }
   .calendar-duration {
     font-size: 0.76rem;

@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { readPreference } from './settings';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
 import {
   MAX_DAY,
   MIN_DAY,
   asUTC,
   calendarActivity,
+  calendarTasks,
   calendarWeeks,
   clampDay,
   dayLabel,
@@ -44,10 +46,10 @@ const fullWeekdays = [
 ];
 const dayNumber = (day: Day) => asUTC(day).getUTCDate();
 
-function compactTime(seconds: number) {
+function compactTime(seconds: number, short = false) {
   if (seconds < 60) return `${seconds} s`;
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60) return short ? `${minutes}m` : `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return rest ? `${hours}h${String(rest).padStart(2, '0')}` : `${hours} h`;
@@ -98,6 +100,8 @@ function PeriodNavigation({
 
 type PeriodViewProps = { data: Data; selected: Day; today: Day; live: number; highlightShiftedStudy: boolean };
 
+type CalendarDestination = 'plan' | 'tasks' | 'history';
+
 export function Calendar({
   data,
   selected,
@@ -105,15 +109,27 @@ export function Calendar({
   live,
   highlightShiftedStudy,
   destination,
+  tasksTab,
   openDay,
   reviewDays,
   openReview,
 }: PeriodViewProps & {
-  destination: 'plan' | 'tasks' | 'history';
-  openDay: (day: Day) => void;
+  destination: CalendarDestination;
+  tasksTab: boolean;
+  openDay: (day: Day, destination: CalendarDestination) => void;
   reviewDays: readonly Day[];
   openReview: (day: Day, opener: HTMLButtonElement) => void;
 }) {
+  const [studies, setStudies] = useState(() => readPreference('horas.calendar-studies') !== 'false');
+  const [tasks, setTasks] = useState(() => readPreference('horas.calendar-tasks') === 'true');
+  useEffect(() => {
+    try {
+      localStorage.setItem('horas.calendar-studies', String(studies));
+      localStorage.setItem('horas.calendar-tasks', String(tasks));
+    } catch {
+      /* Os filtros continuam disponíveis neste calendário. */
+    }
+  }, [studies, tasks]);
   const [month, setMonth] = useState(() => startOfMonth(selected));
   const [focused, setFocused] = useState(selected);
   const [previewDay, setPreviewDay] = useState(selected);
@@ -122,7 +138,15 @@ export function Calendar({
   const moveFocus = useRef(false);
   const weeks = calendarWeeks(month);
   const range = { start: weeks[0][0], end: shift(weeks[weeks.length - 1][6], 1) };
-  const { timeByDay, plannedDays } = calendarActivity(data, range, live);
+  const activity = studies ? calendarActivity(data, range, live) : null;
+  const primary =
+    tasks && !studies
+      ? tasksTab
+        ? 'tasks'
+        : 'plan'
+      : studies && !tasks && destination === 'tasks'
+        ? 'plan'
+        : destination;
   const reviewed = new Set(reviewDays);
 
   useLayoutEffect(() => {
@@ -198,14 +222,25 @@ export function Calendar({
         <h2 id="calendar-title" className="period-title" aria-live="polite" ref={title} tabIndex={-1}>
           {monthLabel(month)}
         </h2>
+        <div className="calendar-filters" role="group" aria-label="Mostrar no calendário">
+          <label className="timer-switch">
+            <input type="checkbox" role="switch" checked={studies} onChange={(e) => setStudies(e.target.checked)} />
+            Estudos
+          </label>
+          <label className="timer-switch">
+            <input type="checkbox" role="switch" checked={tasks} onChange={(e) => setTasks(e.target.checked)} />
+            Afazeres
+          </label>
+        </div>
         <PeriodNavigation date={month} period="month" today={today} onChange={showDate} />
       </header>
       <section className="period-view" aria-labelledby="calendar-title">
         <table
           className="calendar-grid"
+          data-combined={(studies && tasks) || undefined}
           role="grid"
           aria-labelledby="calendar-title"
-          aria-describedby="calendar-key"
+          aria-describedby={studies || tasks ? 'calendar-key' : undefined}
           ref={grid}
         >
           <thead>
@@ -221,8 +256,9 @@ export function Calendar({
             {weeks.map((week) => (
               <tr key={week[0]}>
                 {week.map((day, column) => {
-                  const seconds = timeByDay.get(day) ?? 0;
-                  const targetSeconds = dailyGoal(data, day) * 60;
+                  const counts = tasks ? calendarTasks(data, day, today, live) : null;
+                  const seconds = activity?.timeByDay.get(day) ?? 0;
+                  const targetSeconds = studies ? dailyGoal(data, day) * 60 : 0;
                   const targetStatus = dailyGoalStatus(targetSeconds, seconds, day, today, goalMarked(data, day));
                   const targetStatusLabel =
                     targetStatus === 'met'
@@ -234,15 +270,16 @@ export function Calendar({
                             ? 'Meta diária planejada'
                             : 'Meta diária em andamento'
                           : '';
-                  const planned = plannedDays.has(day);
-                  const hasReview = reviewed.has(day);
+                  const planned = activity?.plannedDays.has(day);
+                  const hasReview = studies && reviewed.has(day);
                   const current = day === today;
                   const unavailable = day < MIN_DAY || day > MAX_DAY;
                   const description = [
                     `${fullWeekdays[column]}, ${dayLabel(day)}`,
                     seconds > 0 ? `Tempo estudado ${duration(seconds)}` : '',
                     targetStatusLabel,
-                    planned ? 'Atividade planejada' : '',
+                    planned ? 'Estudo planejado' : '',
+                    counts?.total ? counts.done + ' de ' + counts.total + ' afazeres concluídos' : '',
                     hasReview ? 'Revisão do dia salva' : '',
                   ]
                     .filter(Boolean)
@@ -277,11 +314,18 @@ export function Calendar({
                             {hasReview && <span className="review-mark" />}
                           </span>
                         )}
-                        {seconds > 0 && (
-                          <span className="calendar-duration" aria-hidden="true">
-                            {compactTime(seconds)}
-                          </span>
-                        )}
+                        <span className="calendar-values">
+                          {seconds > 0 && (
+                            <span className="calendar-duration" aria-hidden="true">
+                              {compactTime(seconds, tasks)}
+                            </span>
+                          )}
+                          {!!counts?.total && (
+                            <span className="calendar-count figures" aria-hidden="true">
+                              {counts.done}/{counts.total}
+                            </span>
+                          )}
+                        </span>
                       </button>
                     </td>
                   );
@@ -290,28 +334,35 @@ export function Calendar({
             ))}
           </tbody>
         </table>
-        <p className="calendar-key" id="calendar-key">
-          <span>
-            <span className="plan-mark" aria-hidden="true" /> Atividade planejada
-          </span>
-          {reviewDays.length > 0 && (
-            <span>
-              <span className="review-mark" aria-hidden="true" /> Revisão do dia
-            </span>
-          )}
-          <span>
-            <span className="target-mark target-met" aria-hidden="true">
-              ✓
-            </span>{' '}
-            Meta cumprida
-          </span>
-          <span>
-            <span className="target-mark target-missed" aria-hidden="true">
-              −
-            </span>{' '}
-            Meta não cumprida
-          </span>
-        </p>
+        {(studies || tasks) && (
+          <p className="calendar-key" id="calendar-key">
+            {studies && (
+              <>
+                <span>
+                  <span className="plan-mark" aria-hidden="true" /> Estudo planejado
+                </span>
+                {reviewDays.length > 0 && (
+                  <span>
+                    <span className="review-mark" aria-hidden="true" /> Revisão do dia
+                  </span>
+                )}
+                <span>
+                  <span className="target-mark target-met" aria-hidden="true">
+                    ✓
+                  </span>{' '}
+                  Meta cumprida
+                </span>
+                <span>
+                  <span className="target-mark target-missed" aria-hidden="true">
+                    −
+                  </span>{' '}
+                  Meta não cumprida
+                </span>
+              </>
+            )}
+            {tasks && <span>Afazeres · concluídos / total</span>}
+          </p>
+        )}
         <form className="calendar-jump" onSubmit={jumpToDate}>
           <label htmlFor="calendar-date-entry">Ir para</label>
           <input
@@ -335,14 +386,11 @@ export function Calendar({
           today={today}
           live={live}
           highlightShiftedStudy={highlightShiftedStudy}
-          open={() => openDay(previewDay)}
-          openLabel={
-            destination === 'tasks'
-              ? 'Abrir em Afazeres'
-              : destination === 'plan'
-                ? 'Abrir em Estudo'
-                : 'Abrir no Histórico'
-          }
+          studies={studies}
+          showTasks={tasks}
+          primary={primary}
+          tasksTab={tasksTab}
+          open={(view) => openDay(previewDay, view)}
           hasReview={reviewed.has(previewDay)}
           openReview={(opener) => openReview(previewDay, opener)}
         />
@@ -358,7 +406,10 @@ function CalendarPreview({
   live,
   highlightShiftedStudy,
   open,
-  openLabel,
+  studies,
+  showTasks,
+  primary,
+  tasksTab,
   hasReview,
   openReview,
 }: {
@@ -367,110 +418,159 @@ function CalendarPreview({
   today: Day;
   live: number;
   highlightShiftedStudy: boolean;
-  open: () => void;
-  openLabel: string;
+  open: (view: CalendarDestination) => void;
+  studies: boolean;
+  showTasks: boolean;
+  primary: CalendarDestination;
+  tasksTab: boolean;
   hasReview: boolean;
   openReview: (opener: HTMLButtonElement) => void;
 }) {
-  const { goals, exercises, tasks, studyTime, dailyTarget, timeBySubject, sessions } = dayStudy(data, day, live);
+  const { goals, goalTasks, exercises, tasks, studyTime, dailyTarget, timeBySubject, sessions } = dayStudy(
+    data,
+    day,
+    live,
+  );
   const subjects = data.subjects.filter(
     (subject) => timeBySubject.has(subject.id) || goals.some((goal) => goal.subject === subject.id),
   );
-  const items = [
-    ...exercises.map((exercise) => ({
-      key: `exercise-${exercise.id}`,
-      title: exercise.title,
-      group: data.subjects.find((subject) => subject.id === exercise.subject)?.name,
-      done: !!exercise.done,
+  const allTasks = [...tasks, ...goalTasks];
+  const taskItems = [
+    ...(studies ? [] : goalTasks).map((goal) => ({
+      key: 'goal-' + goal.subject,
+      title: goal.title,
+      group: 'Meta de estudo',
+      done: goal.done,
     })),
-    ...tasks.map((task) => ({ key: `task-${task.id}`, title: task.title, group: undefined, done: task.done })),
+    ...tasks.map((task) => ({ key: 'task-' + task.id, title: task.title, group: task.timing?.time, done: task.done })),
   ];
 
   return (
     <section className="calendar-preview" aria-labelledby="preview-date">
       <header className="preview-header">
-        <p>Resumo do dia</p>
+        <p>{studies || showTasks ? 'Resumo do dia' : 'Data selecionada'}</p>
         <h3 id="preview-date" aria-live="polite">
           <time dateTime={day}>{fullDayLabel(day)}</time>
         </h3>
       </header>
       <div className="preview-actions">
-        <button type="button" className="primary" onClick={open}>
-          {openLabel}
+        <button type="button" className="primary" onClick={() => open(primary)}>
+          {primary === 'tasks' ? 'Abrir em Afazeres' : primary === 'history' ? 'Abrir no Histórico' : 'Abrir em Estudo'}
         </button>
-        <button
-          type="button"
-          className="review-trigger text-action"
-          data-reviewed={hasReview || undefined}
-          onClick={(event) => openReview(event.currentTarget)}
-        >
-          {hasReview ? 'Ver revisão' : 'Revisar dia'}
-        </button>
+        {studies && showTasks && tasksTab && (
+          <button type="button" onClick={() => open(primary === 'tasks' ? 'plan' : 'tasks')}>
+            {primary === 'tasks' ? 'Abrir em Estudo' : 'Abrir em Afazeres'}
+          </button>
+        )}
+        {studies && (
+          <button
+            type="button"
+            className="review-trigger text-action"
+            data-reviewed={hasReview || undefined}
+            onClick={(event) => openReview(event.currentTarget)}
+          >
+            {hasReview ? 'Ver revisão' : 'Revisar dia'}
+          </button>
+        )}
       </div>
-      <dl className="preview-totals">
-        <div>
-          <dt>Estudado</dt>
-          <dd className="figures">{duration(studyTime)}</dd>
-        </div>
-        <div>
-          <dt>Meta do dia</dt>
-          <dd className={dailyTarget ? 'figures' : 'muted'}>
-            {dailyTarget ? duration(dailyTarget) : 'Sem meta definida'}
-          </dd>
-          {dailyTarget > 0 && (
-            <dd className="preview-goal-status">
-              {dailyGoalLabel(dailyTarget, studyTime, day, today, goalMarked(data, day))}
-            </dd>
+      {studies && (
+        <>
+          <dl className="preview-totals">
+            <div>
+              <dt>Estudado</dt>
+              <dd className="figures">{duration(studyTime)}</dd>
+            </div>
+            <div>
+              <dt>Meta do dia</dt>
+              <dd className={dailyTarget ? 'figures' : 'muted'}>
+                {dailyTarget ? duration(dailyTarget) : 'Sem meta definida'}
+              </dd>
+              {dailyTarget > 0 && (
+                <dd className="preview-goal-status">
+                  {dailyGoalLabel(dailyTarget, studyTime, day, today, goalMarked(data, day))}
+                </dd>
+              )}
+            </div>
+          </dl>
+          {highlightShiftedStudy && sessions.some((session) => session.studied_on) && (
+            <p className="preview-study-note muted">Inclui estudo feito em outra data.</p>
           )}
-        </div>
-      </dl>
-      {highlightShiftedStudy && sessions.some((session) => session.studied_on) && (
-        <p className="preview-study-note muted">Inclui estudo feito em outra data.</p>
+
+          {subjects.length > 0 && (
+            <ul className="preview-items" role="list" aria-label="Matérias do dia">
+              {subjects.map((subject) => {
+                const target = (goals.find((entry) => entry.subject === subject.id)?.minutes ?? 0) * 60;
+                const studied = timeBySubject.get(subject.id) ?? 0;
+                return (
+                  <li key={subject.id}>
+                    <span>
+                      {subject.name}
+                      {target > 0 && (
+                        <small>
+                          Meta de {duration(target)} ·{' '}
+                          {dailyGoalLabel(target, studied, day, today, goalMarked(data, day, subject.id))}
+                        </small>
+                      )}
+                    </span>
+                    <strong className="figures">{duration(studied)}</strong>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <PreviewChecklist
+            label="Exercícios"
+            items={exercises.map((exercise) => ({
+              key: 'exercise-' + exercise.id,
+              title: exercise.title,
+              done: !!exercise.done,
+              group: data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? 'Exercício',
+            }))}
+          />
+        </>
       )}
-      {!subjects.length && !items.length && <p className="muted">Nenhum estudo ou item planejado.</p>}
-      {subjects.length > 0 && (
-        <ul className="preview-items" role="list" aria-label="Matérias do dia">
-          {subjects.map((subject) => {
-            const target = (goals.find((entry) => entry.subject === subject.id)?.minutes ?? 0) * 60;
-            const studied = timeBySubject.get(subject.id) ?? 0;
-            return (
-              <li key={subject.id}>
-                <span>
-                  {subject.name}
-                  {target > 0 && (
-                    <small>
-                      Meta de {duration(target)} ·{' '}
-                      {dailyGoalLabel(target, studied, day, today, goalMarked(data, day, subject.id))}
-                    </small>
-                  )}
-                </span>
-                <strong className="figures">{duration(studied)}</strong>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {items.length > 0 && (
-        <ul className="preview-items preview-checklist" role="list" aria-label="Exercícios e afazeres">
-          {items.map((item) => (
-            <li key={item.key}>
-              <span
-                className="preview-check"
-                aria-label={item.done ? 'Concluído' : 'Pendente'}
-                role="img"
-                data-done={item.done}
-              >
-                {item.done ? '✓' : ''}
-              </span>
-              <span>
-                {item.title}
-                <small>{item.group ?? 'Afazer'}</small>
-              </span>
-            </li>
-          ))}
-        </ul>
+      {showTasks && (
+        <>
+          <p className="preview-task-total">
+            {allTasks.length
+              ? `Afazeres concluídos · ${allTasks.filter((t) => t.done).length} de ${allTasks.length}`
+              : 'Nenhum afazer para este dia.'}
+          </p>
+          {studies && goalTasks.length > 0 && <small className="muted">Inclui as metas acima.</small>}
+          <PreviewChecklist label="Afazeres" items={taskItems} />
+        </>
       )}
     </section>
+  );
+}
+
+function PreviewChecklist({
+  items,
+  label,
+}: {
+  items: { key: string; title: string; done: boolean; group?: string | null }[];
+  label: string;
+}) {
+  if (!items.length) return null;
+  return (
+    <ul className="preview-items preview-checklist" role="list" aria-label={label}>
+      {items.map((item) => (
+        <li key={item.key}>
+          <span
+            className="preview-check"
+            aria-label={item.done ? 'Concluído' : 'Pendente'}
+            role="img"
+            data-done={item.done}
+          >
+            {item.done ? '✓' : ''}
+          </span>
+          <span>
+            {item.title}
+            {item.group && <small>{item.group}</small>}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
