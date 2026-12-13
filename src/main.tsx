@@ -643,6 +643,7 @@ function App() {
         <div className="journal">
           {view === 'calendar' && (
             <Calendar
+              act={act}
               {...periodProps}
               destination={calendarDestination}
               openDay={openDate}

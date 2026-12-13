@@ -1,3 +1,5 @@
+import { GoalCheckbox, taskCompletion } from './tasks';
+import type { TaskToggle } from './task-form';
 import { readPreference } from './settings';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
@@ -100,6 +102,7 @@ function PeriodNavigation({
 
 type PeriodViewProps = { data: Data; selected: Day; today: Day; live: number; highlightShiftedStudy: boolean };
 
+type CalendarAction = (action: TaskToggle | { type: 'toggle_exercise'; day: Day; id: number }) => Promise<boolean>;
 type CalendarDestination = 'plan' | 'tasks' | 'history';
 
 export function Calendar({
@@ -110,12 +113,14 @@ export function Calendar({
   highlightShiftedStudy,
   destination,
   tasksTab,
+  act,
   openDay,
   reviewDays,
   openReview,
 }: PeriodViewProps & {
   destination: CalendarDestination;
   tasksTab: boolean;
+  act: CalendarAction;
   openDay: (day: Day, destination: CalendarDestination) => void;
   reviewDays: readonly Day[];
   openReview: (day: Day, opener: HTMLButtonElement) => void;
@@ -381,6 +386,7 @@ export function Calendar({
       </section>
       <div className="calendar-side">
         <CalendarPreview
+          act={act}
           data={data}
           day={previewDay}
           today={today}
@@ -410,6 +416,7 @@ function CalendarPreview({
   showTasks,
   primary,
   tasksTab,
+  act,
   hasReview,
   openReview,
 }: {
@@ -423,6 +430,7 @@ function CalendarPreview({
   showTasks: boolean;
   primary: CalendarDestination;
   tasksTab: boolean;
+  act: CalendarAction;
   hasReview: boolean;
   openReview: (opener: HTMLButtonElement) => void;
 }) {
@@ -435,15 +443,7 @@ function CalendarPreview({
     (subject) => timeBySubject.has(subject.id) || goals.some((goal) => goal.subject === subject.id),
   );
   const allTasks = [...tasks, ...goalTasks];
-  const taskItems = [
-    ...(studies ? [] : goalTasks).map((goal) => ({
-      key: 'goal-' + goal.subject,
-      title: goal.title,
-      group: 'Meta de estudo',
-      done: goal.done,
-    })),
-    ...tasks.map((task) => ({ key: 'task-' + task.id, title: task.title, group: task.timing?.time, done: task.done })),
-  ];
+  const daily = goalTasks.find((goal) => goal.subject === null);
 
   return (
     <section className="calendar-preview" aria-labelledby="preview-date">
@@ -481,7 +481,16 @@ function CalendarPreview({
               <dd className="figures">{duration(studyTime)}</dd>
             </div>
             <div>
-              <dt>Meta do dia</dt>
+              <dt>
+                {showTasks && daily ? (
+                  <label className="preview-goal">
+                    <GoalCheckbox goal={daily} day={day} act={act} />
+                    Meta do dia
+                  </label>
+                ) : (
+                  'Meta do dia'
+                )}
+              </dt>
               <dd className={dailyTarget ? 'figures' : 'muted'}>
                 {dailyTarget ? duration(dailyTarget) : 'Sem meta definida'}
               </dd>
@@ -499,12 +508,20 @@ function CalendarPreview({
           {subjects.length > 0 && (
             <ul className="preview-items" role="list" aria-label="Matérias do dia">
               {subjects.map((subject) => {
-                const target = (goals.find((entry) => entry.subject === subject.id)?.minutes ?? 0) * 60;
+                const goal = goalTasks.find((entry) => entry.subject === subject.id);
+                const target = goal?.target ?? 0;
                 const studied = timeBySubject.get(subject.id) ?? 0;
                 return (
                   <li key={subject.id}>
                     <span>
-                      {subject.name}
+                      {showTasks && goal ? (
+                        <label className="preview-goal">
+                          <GoalCheckbox goal={goal} day={day} act={act} />
+                          {subject.name}
+                        </label>
+                      ) : (
+                        subject.name
+                      )}
                       {target > 0 && (
                         <small>
                           Meta de {duration(target)} ·{' '}
@@ -518,15 +535,27 @@ function CalendarPreview({
               })}
             </ul>
           )}
-          <PreviewChecklist
-            label="Exercícios"
-            items={exercises.map((exercise) => ({
-              key: 'exercise-' + exercise.id,
-              title: exercise.title,
-              done: !!exercise.done,
-              group: data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? 'Exercício',
-            }))}
-          />
+          {exercises.length > 0 && (
+            <ul className="preview-items preview-checklist" role="list" aria-label="Exercícios">
+              {exercises.map((exercise) => (
+                <li key={exercise.id}>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={!!exercise.done}
+                      onChange={() => void act({ type: 'toggle_exercise', day, id: exercise.id })}
+                    />
+                    <span>
+                      <span className="item-title">{exercise.title}</span>
+                      <small>
+                        {data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? 'Exercício'}
+                      </small>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
       {showTasks && (
@@ -537,40 +566,43 @@ function CalendarPreview({
               : 'Nenhum afazer para este dia.'}
           </p>
           {studies && goalTasks.length > 0 && <small className="muted">Inclui as metas acima.</small>}
-          <PreviewChecklist label="Afazeres" items={taskItems} />
+          {(tasks.length > 0 || (!studies && goalTasks.length > 0)) && (
+            <ul className="preview-items preview-checklist" role="list" aria-label="Afazeres">
+              {!studies &&
+                goalTasks.map((goal) => (
+                  <li key={'goal-' + goal.subject}>
+                    <label className="check">
+                      <GoalCheckbox goal={goal} day={day} act={act} />
+                      <span>
+                        <span className="item-title">{goal.title}</span>
+                        <small>{goal.studied >= goal.target ? 'Cumprida por tempo' : 'Meta de estudo'}</small>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              {tasks.map((task) => {
+                const { checkbox, action } = taskCompletion(task, day);
+                const detail =
+                  checkbox.disabled && task.completed_on
+                    ? 'Concluído em ' + dayLabel(task.completed_on)
+                    : task.timing?.time;
+                return (
+                  <li key={task.id}>
+                    <label className="check">
+                      <input type="checkbox" {...checkbox} onChange={() => void act(action)} />
+                      <span>
+                        <span className="item-title">{task.title}</span>
+                        {detail && <small>{detail}</small>}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </>
       )}
     </section>
-  );
-}
-
-function PreviewChecklist({
-  items,
-  label,
-}: {
-  items: { key: string; title: string; done: boolean; group?: string | null }[];
-  label: string;
-}) {
-  if (!items.length) return null;
-  return (
-    <ul className="preview-items preview-checklist" role="list" aria-label={label}>
-      {items.map((item) => (
-        <li key={item.key}>
-          <span
-            className="preview-check"
-            aria-label={item.done ? 'Concluído' : 'Pendente'}
-            role="img"
-            data-done={item.done}
-          >
-            {item.done ? '✓' : ''}
-          </span>
-          <span>
-            {item.title}
-            {item.group && <small>{item.group}</small>}
-          </span>
-        </li>
-      ))}
-    </ul>
   );
 }
 

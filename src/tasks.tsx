@@ -27,6 +27,52 @@ function repeatLabel(weekdays: number[]) {
   return weekdays.map((n) => days[n - 1].slice(0, 3)).join(' · ');
 }
 
+export function taskCompletion(task: DailyTask, day: Day) {
+  const locked = !!task.completed_on && task.completed_on > day;
+  const checked = task.checked?.[task.weekdays ? day : task.day] ?? [];
+  const action: TaskToggle = { type: task.weekdays ? 'toggle_routine' : 'toggle_task', day, id: task.id };
+  return {
+    checked,
+    action,
+    checkbox: {
+      checked: task.done,
+      disabled: locked,
+      ref: (input: HTMLInputElement | null) => {
+        if (input) input.indeterminate = !task.done && checked.length > 0;
+      },
+    },
+  };
+}
+
+export function GoalCheckbox({
+  goal,
+  day,
+  act,
+}: {
+  goal: GoalTask;
+  day: Day;
+  act: (action: TaskToggle) => Promise<boolean>;
+}) {
+  const { studied, target, done, subject, title } = goal;
+  const timed = studied >= target;
+  return (
+    <input
+      type="checkbox"
+      aria-label={subject === null ? title : 'Meta de ' + title}
+      title={
+        timed
+          ? 'Meta cumprida pelo tempo registrado'
+          : done
+            ? 'Desfazer conclusão manual'
+            : 'Marcar como cumprida sem adicionar tempo'
+      }
+      checked={done}
+      disabled={timed}
+      onChange={(event) => void act({ type: 'set_goal_completion', day, subject, done: event.target.checked })}
+    />
+  );
+}
+
 export function TaskList({
   data,
   tasks,
@@ -71,8 +117,7 @@ export function TaskList({
   });
   function render(task: DailyTask, neighbors: number[]) {
     const steps = task.steps ?? [];
-    const locked = !!task.completed_on && task.completed_on > selected;
-    const checked = task.checked?.[task.weekdays ? selected : task.day] ?? [];
+    const { checked, checkbox, action } = taskCompletion(task, selected);
 
     return (
       <div className="task-entry" data-task={task.done ? undefined : task.id} key={task.id}>
@@ -91,11 +136,7 @@ export function TaskList({
           <label className="check">
             <input
               type="checkbox"
-              checked={task.done}
-              disabled={locked}
-              ref={(input) => {
-                if (input) input.indeterminate = !task.done && checked.length > 0;
-              }}
+              {...checkbox}
               onChange={(event) => {
                 const input = event.currentTarget;
                 if (input.matches(':focus-visible')) {
@@ -105,11 +146,7 @@ export function TaskList({
                     neighbor?.querySelector<HTMLElement>('input:not(:disabled),.item-trigger,.group-toggle') ??
                     taskHeading.current;
                 }
-                void act(
-                  task.weekdays
-                    ? { type: 'toggle_routine', day: selected, id: task.id }
-                    : { type: 'toggle_task', day: selected, id: task.id },
-                );
+                void act(action);
               }}
             />
             <TaskContent task={task} day={selected} />
@@ -145,7 +182,7 @@ export function TaskList({
                 <label key={index} className="check">
                   <input
                     type="checkbox"
-                    disabled={locked}
+                    disabled={checkbox.disabled}
                     checked={task.done || checked.includes(index)}
                     onChange={(event) => {
                       const box = event.currentTarget;
@@ -175,28 +212,13 @@ export function TaskList({
     );
   }
 
-  function renderGoal({ subject, title, target, studied, done }: GoalTask) {
+  function renderGoal(goal: GoalTask) {
+    const { subject, title, target, studied, done } = goal;
     const timed = studied >= target;
     return (
       <div key={subject ?? 'day'} className="planned-item">
-        <label
-          className="check"
-          title={
-            timed
-              ? 'Meta cumprida pelo tempo registrado'
-              : done
-                ? 'Desfazer conclusão manual'
-                : 'Marcar como cumprida sem adicionar tempo'
-          }
-        >
-          <input
-            type="checkbox"
-            checked={done}
-            disabled={timed}
-            onChange={(event) =>
-              void act({ type: 'set_goal_completion', day: selected, subject, done: event.target.checked })
-            }
-          />
+        <label className="check">
+          <GoalCheckbox goal={goal} day={selected} act={act} />
           <span className="goal-task-copy">
             <span className="item-title">{title}</span>
             {done && <small className="muted">{timed ? 'Cumprida por tempo' : 'Cumprida manualmente'}</small>}
