@@ -500,3 +500,28 @@
     margin-left: 2rem;
   }
 }
+.study-goal-group .planned-item {
+  padding-inline: 0.55rem;
+}
+.study-goal-group .group-header + .planned-item {
+  border-top: none;
+}
+.goal-task-copy {
+  flex: 1;
+}
+.goal-task-time {
+  color: var(--green);
+  font-size: 0.94rem;
+  text-align: right;
+}
+@container task-list (max-width: 30rem) {
+  .study-goal-group .check {
+    flex-wrap: wrap;
+    gap: 0.2rem 0.65rem;
+  }
+  .goal-task-time {
+    flex-basis: 100%;
+    padding-left: 1.8rem;
+    text-align: left;
+  }
+}

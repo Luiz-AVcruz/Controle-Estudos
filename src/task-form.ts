@@ -22,6 +22,7 @@ export type OrganizationAction =
   | { type: 'reorder_categories'; ids: number[] }
   | { type: 'reorder_tasks'; ids: number[]; id: number; category: number | null };
 export type TaskToggle =
+  | { type: 'set_goal_completion'; day: Day; subject: number | null; done: boolean }
   | { type: 'toggle_task_step' | 'toggle_routine_step'; id: number; day: Day; index: number }
   | { type: 'toggle_task' | 'toggle_routine'; id: number; day: Day };
 export type TaskSubmission = { title: string; timing: TaskTiming; category: number | null; steps: TaskStep[] } & (

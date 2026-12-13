@@ -29,6 +29,7 @@ export type DailyTask = TaskDetails & {
 export type Data = {
   subjects: Subject[];
   goals: { day: Day; subject: number; minutes: number }[];
+  goal_completions?: { day: Day; subject: number | null; minutes: number }[];
   daily_goal_defaults?: DailyGoalDefault[];
   daily_goal_overrides?: { day: Day; minutes: number }[];
   exercises: Exercise[];
@@ -235,21 +236,30 @@ export function dailyGoal(data: Data, day: Day): number {
   return override?.minutes ?? defaultDailyGoal(data, day);
 }
 
+export function goalMarked(data: Data, day: Day, subject: number | null = null) {
+  return data.goal_completions?.some((entry) => entry.day === day && entry.subject === subject) ?? false;
+}
+
+function goalReached(target: number, studied: number, marked: boolean) {
+  return target > 0 && (studied >= target || marked);
+}
+
 export function dailyGoalStatus(
   targetSeconds: number,
   studyTime: number,
   day: Day,
   today: Day,
+  marked = false,
 ): 'met' | 'missed' | 'pending' | null {
   if (targetSeconds <= 0) return null;
-  if (studyTime >= targetSeconds) return 'met';
+  if (goalReached(targetSeconds, studyTime, marked)) return 'met';
   return day < today ? 'missed' : 'pending';
 }
 
-export function dailyGoalLabel(target: number, studied: number, day: Day, today: Day): string {
-  switch (dailyGoalStatus(target, studied, day, today)) {
+export function dailyGoalLabel(target: number, studied: number, day: Day, today: Day, marked = false): string {
+  switch (dailyGoalStatus(target, studied, day, today, marked)) {
     case 'met':
-      return 'Cumprida';
+      return marked && studied < target ? 'Cumprida manualmente' : 'Cumprida';
     case 'missed':
       return `Não cumprida · faltaram ${duration(target - studied)}`;
     case 'pending':
@@ -317,31 +327,49 @@ export function moveId(ids: number[], id: number, target: number | null, after: 
   return rest;
 }
 
-export function dayStudy(data: Data, day: Day, live: number) {
+export type GoalTask = {
+  subject: number | null;
+  title: string;
+  target: number;
+  studied: number;
+  done: boolean;
+};
+
+export function studyProgress(data: Data, day: Day, live: number) {
   const sessions = data.sessions.filter((session) => session.day === day);
-  const goals = subjectGoals(data, day);
-  const planned = new Set(data.planned.filter((entry) => entry.day === day).map((entry) => entry.exercise));
-  const exercises = data.exercises.filter((exercise) => planned.has(exercise.id));
-  const tasks = tasksOn(data, day);
   const timeBySubject = new Map<number, number>();
-  const timeByExercise = new Map<number, number>();
   for (const session of sessions) {
     const time = sessionTime(session, data.active, live);
     timeBySubject.set(session.subject, (timeBySubject.get(session.subject) ?? 0) + time);
+  }
+  const studyTime = sum([...timeBySubject.values()]);
+  const dailyTarget = dailyGoal(data, day) * 60;
+  const goals = subjectGoals(data, day);
+  const goalTasks: GoalTask[] = [];
+  function addGoal(subject: number | null, title: string, target: number, studied: number) {
+    const done = goalReached(target, studied, goalMarked(data, day, subject));
+    goalTasks.push({ subject, title, target, studied, done });
+  }
+  if (dailyTarget) addGoal(null, 'Meta do dia', dailyTarget, studyTime);
+  for (const { subject, minutes } of goals) {
+    const title = data.subjects.find((item) => item.id === subject)!.name;
+    addGoal(subject, title, minutes * 60, timeBySubject.get(subject) ?? 0);
+  }
+  return { sessions, timeBySubject, studyTime, dailyTarget, goals, goalTasks };
+}
+
+export function dayStudy(data: Data, day: Day, live: number) {
+  const progress = studyProgress(data, day, live);
+  const planned = new Set(data.planned.filter((entry) => entry.day === day).map((entry) => entry.exercise));
+  const exercises = data.exercises.filter((exercise) => planned.has(exercise.id));
+  const tasks = tasksOn(data, day);
+  const timeByExercise = new Map<number, number>();
+  for (const session of progress.sessions) {
     for (const attempt of sessionBreakdown(session, data.active, live).attempts) {
       timeByExercise.set(attempt.exercise, (timeByExercise.get(attempt.exercise) ?? 0) + attempt.seconds);
     }
   }
-  return {
-    sessions,
-    goals,
-    exercises,
-    tasks,
-    timeBySubject,
-    timeByExercise,
-    studyTime: sum([...timeBySubject.values()]),
-    dailyTarget: dailyGoal(data, day) * 60,
-  };
+  return { ...progress, exercises, tasks, timeByExercise };
 }
 
 function creditDay(days: Map<Day, number>, day: Day, seconds: number) {

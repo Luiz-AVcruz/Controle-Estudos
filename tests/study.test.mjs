@@ -531,3 +531,41 @@ test('ordenação manual conserva tarefas de outras datas e inclui as recorrente
   assert.deepEqual(tasksOn(data, day)[1].checked[day], [0]);
   assert.deepEqual(moveId(data.task_order, 1, 2, true), [3, 2, 1]);
 });
+
+test('afazeres de estudo acompanham o tempo ao vivo, a data creditada e a conclusão manual', () => {
+  const day = '2026-12-13';
+  const data = {
+    ...empty,
+    subjects: [
+      { id: 1, name: 'Piano' },
+      { id: 2, name: 'Canto' },
+    ],
+    daily_goal_defaults: [
+      { day, minutes: 30 },
+      { day, subject: 1, minutes: 15 },
+    ],
+    goals: [{ day, subject: 2, minutes: 20 }],
+    goal_completions: [{ day, subject: 2, minutes: 20 }],
+    sessions: [{ id: 3, day, studied_on: '2026-12-14', subject: 1, other: 880, attempts: [] }],
+    active: { session: 3, attempt: null, started: 1 },
+  };
+  const before = dayStudy(data, day, 19);
+  assert.deepEqual(
+    before.goalTasks.map((g) => [g.title, g.done]),
+    [
+      ['Meta do dia', false],
+      ['Piano', false],
+      ['Canto', true],
+    ],
+  );
+  assert.equal(before.studyTime, 899);
+  assert.equal(before.tasks.length, 0);
+  assert.equal(dayStudy(data, day, 20).goalTasks[1].done, true);
+  assert.equal(dayStudy(data, day, 920).goalTasks[0].done, true);
+  assert.deepEqual(
+    dayStudy(data, '2026-12-14', 920).goalTasks.map((g) => g.done),
+    [false, false],
+  );
+  assert.equal(dayStudy({ ...data, goal_completions: [] }, day, 0).goalTasks[2].done, false);
+  assert.equal(dayStudy({ ...data, daily_goal_overrides: [{ day, minutes: 0 }] }, day, 0).goalTasks.length, 2);
+});

@@ -117,3 +117,21 @@ test('exports daily target progress as completed and keeps a current day pending
   const pending = reviewMarkdown(pendingData, day, review, day);
   assert.match(pending, /\*\*Meta diária:\*\* Em andamento — 30\u00a0s de 2\u00a0min/);
 });
+
+test('a revisão distingue metas marcadas à mão do tempo registrado', () => {
+  const day = '2026-12-13';
+  const data = {
+    ...empty,
+    subjects: [{ id: 1, name: 'Piano' }],
+    goals: [{ day, subject: 1, minutes: 20 }],
+    daily_goal_overrides: [{ day, minutes: 30 }],
+    goal_completions: [
+      { day, subject: 1, minutes: 20 },
+      { day, subject: null, minutes: 30 },
+    ],
+  };
+  const text = reviewMarkdown(data, day, { note: '', next_step: '' }, '2026-12-14');
+  assert.equal(text.match(/Cumprida manualmente/g)?.length, 2);
+  assert.match(text, /Tempo estudado:\*\* 0\ss/);
+  assert.doesNotMatch(text, /## Sessões|faltaram/);
+});

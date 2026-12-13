@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
-import { dailyGoalStatus, duration, studyDayAction } from './study';
-import type { Data, Day, Subject } from './study';
+import { dailyGoalLabel, dailyGoalStatus, duration, studyDayAction } from './study';
+import type { GoalTask, Day, Subject } from './study';
 
 export function StudySubjects({
   subjects,
-  goals,
+  goalTasks,
   timeBySubject,
   day,
   today,
@@ -16,7 +16,7 @@ export function StudySubjects({
   move,
 }: {
   subjects: Subject[];
-  goals: Data['goals'];
+  goalTasks: GoalTask[];
   timeBySubject: Map<number, number>;
   day: Day;
   today: Day;
@@ -102,9 +102,10 @@ export function StudySubjects({
       {!subjects.length && <p className="muted">Adicione uma matéria para começar a cronometrar.</p>}
       <ul className="subject-list" role="list" ref={list} data-dragging={!!drag || undefined}>
         {subjects.map((subject, index) => {
-          const target = (goals.find((goal) => goal.subject === subject.id)?.minutes ?? 0) * 60;
+          const goal = goalTasks.find((item) => item.subject === subject.id);
+          const target = goal?.target ?? 0;
           const time = timeBySubject.get(subject.id) ?? 0;
-          const outcome = dailyGoalStatus(target, time, day, today);
+          const outcome = dailyGoalStatus(target, time, day, today, goal?.done);
           const slot =
             insertion === index
               ? 'before'
@@ -185,7 +186,7 @@ export function StudySubjects({
                   </button>
                   {outcome && outcome !== 'pending' && (
                     <span className="goal-outcome" data-outcome={outcome}>
-                      {outcome === 'met' ? 'Cumprida' : 'Não cumprida'}
+                      {outcome === 'met' ? dailyGoalLabel(target, time, day, today, goal?.done) : 'Não cumprida'}
                     </span>
                   )}
                 </div>

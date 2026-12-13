@@ -1,5 +1,6 @@
 import {
   dailyGoalLabel,
+  goalMarked,
   dailyGoalStatus,
   dayStudy,
   duration,
@@ -74,6 +75,8 @@ function dailyTargetSummary(
   status: 'met' | 'missed' | 'pending' | null,
 ) {
   if (!targetSeconds) return 'Sem meta definida';
+  if (status === 'met' && studyTime < targetSeconds)
+    return `Cumprida manualmente — ${duration(studyTime)} de ${duration(targetSeconds)} registrados`;
   if (status === 'met') return `Cumprida — ${duration(studyTime)} de ${duration(targetSeconds)}`;
   if (status === 'missed') {
     return `Não cumprida — ${duration(studyTime)} de ${duration(targetSeconds)} (faltaram ${duration(targetSeconds - studyTime)})`;
@@ -87,7 +90,7 @@ export function reviewMarkdown(data: Data, day: Day, review: DayReview, today: D
   if (!validDay(today)) throw new RangeError(`Data de referência inválida: ${today}`);
 
   const daily = dayStudy(data, day, 0);
-  const targetStatus = dailyGoalStatus(daily.dailyTarget, daily.studyTime, day, today);
+  const targetStatus = dailyGoalStatus(daily.dailyTarget, daily.studyTime, day, today, goalMarked(data, day));
   const dailyGoalSummary = dailyTargetSummary(daily.dailyTarget, daily.studyTime, day, today, targetStatus);
   const sessions = daily.sessions;
   const subjectIds = new Set([...daily.timeBySubject.keys(), ...daily.goals.map((goal) => goal.subject)]);
@@ -111,7 +114,9 @@ export function reviewMarkdown(data: Data, day: Day, review: DayReview, today: D
       .map((id) => {
         const studied = daily.timeBySubject.get(id) ?? 0;
         const goal = goalsBySubject.get(id);
-        const progress = goal ? ` · Meta de ${duration(goal)} (${dailyGoalLabel(goal, studied, day, today)})` : '';
+        const progress = goal
+          ? ` · Meta de ${duration(goal)} (${dailyGoalLabel(goal, studied, day, today, goalMarked(data, day, id))})`
+          : '';
         return `- **${literal(subjectName(data, id))}** — ${duration(studied)}${progress}`;
       });
     sections.push(`## Matérias e metas\n\n${rows.join('\n')}`);

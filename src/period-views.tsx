@@ -10,6 +10,7 @@ import {
   dayLabel,
   dailyGoal,
   dailyGoalLabel,
+  goalMarked,
   dailyGoalStatus,
   dayStudy,
   duration,
@@ -222,7 +223,7 @@ export function Calendar({
                 {week.map((day, column) => {
                   const seconds = timeByDay.get(day) ?? 0;
                   const targetSeconds = dailyGoal(data, day) * 60;
-                  const targetStatus = dailyGoalStatus(targetSeconds, seconds, day, today);
+                  const targetStatus = dailyGoalStatus(targetSeconds, seconds, day, today, goalMarked(data, day));
                   const targetStatusLabel =
                     targetStatus === 'met'
                       ? 'Meta diária cumprida'
@@ -417,7 +418,9 @@ function CalendarPreview({
             {dailyTarget ? duration(dailyTarget) : 'Sem meta definida'}
           </dd>
           {dailyTarget > 0 && (
-            <dd className="preview-goal-status">{dailyGoalLabel(dailyTarget, studyTime, day, today)}</dd>
+            <dd className="preview-goal-status">
+              {dailyGoalLabel(dailyTarget, studyTime, day, today, goalMarked(data, day))}
+            </dd>
           )}
         </div>
       </dl>
@@ -436,7 +439,8 @@ function CalendarPreview({
                   {subject.name}
                   {target > 0 && (
                     <small>
-                      Meta de {duration(target)} · {dailyGoalLabel(target, studied, day, today)}
+                      Meta de {duration(target)} ·{' '}
+                      {dailyGoalLabel(target, studied, day, today, goalMarked(data, day, subject.id))}
                     </small>
                   )}
                 </span>

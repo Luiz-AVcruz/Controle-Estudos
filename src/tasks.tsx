@@ -1,6 +1,17 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { MAX_DAY, MIN_DAY, dayLabel, fullDayLabel, parseTaskTime, shift, startOfWeek, taskOccurrences } from './study';
-import type { Day, Data, DailyTask, Category, TaskStep, TaskTiming } from './study';
+import {
+  MAX_DAY,
+  MIN_DAY,
+  dayLabel,
+  fullDayLabel,
+  parseTaskTime,
+  shift,
+  startOfWeek,
+  taskOccurrences,
+  studyProgress,
+  duration,
+} from './study';
+import type { Day, Data, GoalTask, DailyTask, Category, TaskStep, TaskTiming } from './study';
 import { Grip } from './task-order';
 import { ItemActions } from './planned-items';
 import type { TaskEditor, TaskToggle, OrganizationAction } from './task-form';
@@ -17,6 +28,7 @@ function repeatLabel(weekdays: number[]) {
 export function TaskList({
   data,
   tasks,
+  goalTasks,
   selected,
   compact,
   taskHeading,
@@ -26,6 +38,7 @@ export function TaskList({
 }: {
   data: Data;
   tasks: DailyTask[];
+  goalTasks: GoalTask[];
   selected: Day;
   compact: boolean;
   taskHeading: RefObject<HTMLHeadingElement | null>;
@@ -45,7 +58,10 @@ export function TaskList({
   const pending = tasks.filter((task) => !task.done);
   const pendingIds = pending.map((task) => task.id);
   const done = tasks.filter((task) => task.done);
-  const pendingCount = pending.length;
+  const goalsDone = goalTasks.filter((goal) => goal.done).length;
+  const pendingCount = pending.length + goalTasks.length - goalsDone;
+  const showGoals = goalTasks.length > 0;
+  const goalsKey = 'horas.study-goals';
   const categories = data.categories ?? [];
   const categoryIds = categories.map((c) => c.id);
   function render(task: DailyTask, neighbors: number[]) {
@@ -158,7 +174,7 @@ export function TaskList({
     const group = category?.id ?? null;
     const items = pending.filter((item) => (item.category ?? null) === group);
     const ids = items.map((t) => t.id);
-    const label = category?.name ?? 'Sem categoria';
+    const label = category?.name ?? (categories.length ? 'Sem categoria' : 'Outros afazeres');
     const key = 'horas.category.' + (group ?? 'none');
     return (
       <div data-group={group ?? 0} key={key} className="task-group">
@@ -219,7 +235,7 @@ export function TaskList({
       <div className="between surface-head">
         <h3 id="desk-tasks" ref={taskHeading} tabIndex={-1}>
           Afazeres
-          {tasks.length > 0 && (
+          {(tasks.length > 0 || showGoals) && (
             <small className="task-count">
               {pendingCount === 0 ? 'Tudo feito' : pendingCount === 1 ? '1 pendente' : pendingCount + ' pendentes'}
             </small>
@@ -238,15 +254,62 @@ export function TaskList({
           </button>
         </div>
       </div>
-      {!tasks.length && !categories.length && <p className="muted">Nenhum afazer planejado.</p>}
-      {categories.length ? (
-        <>
-          {categories.map(section)}
-          {section(null)}
-        </>
-      ) : (
-        <div data-group={0}>{pending.map((task) => render(task, pendingIds))}</div>
+      {showGoals && (
+        <div className="task-group study-goal-group">
+          <div className="group-header">
+            <button
+              type="button"
+              className="group-toggle"
+              aria-expanded={!folded.has(goalsKey)}
+              onClick={() => toggleGroup(goalsKey)}
+            >
+              <span>Metas de estudo</span>
+              <small>
+                {goalsDone} de {goalTasks.length}
+              </small>
+            </button>
+          </div>
+          {!folded.has(goalsKey) &&
+            goalTasks.map(({ subject, title, target, studied, done }) => {
+              const timed = studied >= target;
+              return (
+                <div key={subject ?? 'day'} className="planned-item">
+                  <label
+                    className="check"
+                    title={
+                      timed
+                        ? 'Meta cumprida pelo tempo registrado'
+                        : done
+                          ? 'Desfazer conclusão manual'
+                          : 'Marcar como cumprida sem adicionar tempo'
+                    }
+                  >
+                    <input
+                      type="checkbox"
+                      checked={done}
+                      disabled={timed}
+                      onChange={(event) =>
+                        void act({ type: 'set_goal_completion', day: selected, subject, done: event.target.checked })
+                      }
+                    />
+                    <span className="goal-task-copy">
+                      <span className="item-title">{title}</span>
+                      {done && <small className="muted">{timed ? 'Cumprida por tempo' : 'Cumprida manualmente'}</small>}
+                    </span>
+                    <span className="goal-task-time figures">
+                      {duration(studied)} de {duration(target)}
+                    </span>
+                  </label>
+                </div>
+              );
+            })}
+        </div>
       )}
+      {!showGoals && !tasks.length && !categories.length && <p className="muted">Nenhum afazer planejado.</p>}
+      {categories.map(section)}
+      {categories.length > 0 || (showGoals && pending.length > 0)
+        ? section(null)
+        : pending.length > 0 && <div data-group={0}>{pending.map((task) => render(task, pendingIds))}</div>}
       {done.length > 0 && (
         <details className="task-completed" open>
           <summary>Concluídos ({done.length})</summary>
@@ -558,6 +621,7 @@ export function TaskFields({
 }
 
 export function TaskWeek({
+  live,
   data,
   selected,
   today,
@@ -566,6 +630,7 @@ export function TaskWeek({
   data: Data;
   selected: Day;
   today: Day;
+  live: number;
   select: (day: Day) => void;
 }) {
   const start = startOfWeek(selected);
@@ -573,7 +638,7 @@ export function TaskWeek({
     <div className="task-week" role="group" aria-label="Afazeres da semana">
       {days.map((name, i) => {
         const date = shift(start, i);
-        const items = taskOccurrences(data, date, today);
+        const items = [...taskOccurrences(data, date, today), ...studyProgress(data, date, live).goalTasks];
         const done = items.filter((item) => item.done).length;
         return (
           <button

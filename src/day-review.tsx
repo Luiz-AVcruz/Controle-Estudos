@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 import type { FormEvent } from 'react';
 import {
   dailyGoalLabel,
+  goalMarked,
   dailyGoalStatus,
   dayStudy,
   duration,
@@ -27,7 +28,7 @@ const audioTypes = {
 function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: Day; highlightShiftedStudy: boolean }) {
   const { sessions, timeBySubject, studyTime, dailyTarget, goals, exercises, tasks } = dayStudy(data, day, 0);
   const today = localToday();
-  const outcome = dailyGoalStatus(dailyTarget, studyTime, day, today);
+  const outcome = dailyGoalStatus(dailyTarget, studyTime, day, today, goalMarked(data, day));
   const subjects = data.subjects.filter(
     (subject) => timeBySubject.has(subject.id) || goals.some((goal) => goal.subject === subject.id),
   );
@@ -42,7 +43,7 @@ function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: 
       {outcome && (
         <p className="goal-outcome" data-outcome={outcome}>
           {outcome === 'met'
-            ? `Meta de ${duration(dailyTarget)} cumprida`
+            ? `Meta de ${duration(dailyTarget)} cumprida${studyTime < dailyTarget ? ' manualmente' : ''}`
             : outcome === 'missed'
               ? `Faltaram ${duration(dailyTarget - studyTime)} para a meta`
               : `Meta do dia de ${duration(dailyTarget)}`}
@@ -59,7 +60,8 @@ function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: 
                 <span className="figures">{duration(studied)}</span>
                 {target > 0 && (
                   <small>
-                    Meta de {duration(target)} · {dailyGoalLabel(target, studied, day, today)}
+                    Meta de {duration(target)} ·{' '}
+                    {dailyGoalLabel(target, studied, day, today, goalMarked(data, day, subject.id))}
                   </small>
                 )}
               </li>

@@ -17,6 +17,7 @@ import {
   MIN_DAY,
   clampDay,
   dailyGoalLabel,
+  goalMarked,
   dailyGoalStatus,
   dayLabel,
   dayStudy,
@@ -278,16 +279,16 @@ function App() {
     sessions: daySessions,
     exercises: dayExercises,
     goals,
+    goalTasks,
     tasks,
     studyTime,
     dailyTarget,
     timeBySubject,
     timeByExercise,
   } = dayStudy(data, selected, live);
-  const goalOutcome = dailyGoalStatus(dailyTarget, studyTime, selected, today);
-  const subjectGoalsMet = goals.filter(
-    ({ subject, minutes }) => dailyGoalStatus(minutes * 60, timeBySubject.get(subject) ?? 0, selected, today) === 'met',
-  ).length;
+  const dailyMarked = goalMarked(data, selected);
+  const goalOutcome = dailyGoalStatus(dailyTarget, studyTime, selected, today, dailyMarked);
+  const subjectGoalsMet = goalTasks.filter((task) => task.subject !== null && task.done).length;
   const periodProps = { data, selected, today, live, highlightShiftedStudy };
   const timerState = current
     ? interrupted
@@ -504,6 +505,7 @@ function App() {
       key={selected}
       data={data}
       tasks={tasks}
+      goalTasks={goalTasks}
       selected={selected}
       compact={view !== 'tasks'}
       taskHeading={taskHeading}
@@ -577,7 +579,7 @@ function App() {
             </button>
             {goalOutcome && (
               <span className="goal-outcome" data-outcome={goalOutcome}>
-                {dailyGoalLabel(dailyTarget, studyTime, selected, today)}
+                {dailyGoalLabel(dailyTarget, studyTime, selected, today, dailyMarked)}
               </span>
             )}
           </dd>
@@ -696,7 +698,8 @@ function App() {
                         {goals.map((goal) => {
                           const seconds = timeBySubject.get(goal.subject) ?? 0;
                           const target = goal.minutes * 60;
-                          const outcome = dailyGoalStatus(target, seconds, selected, today);
+                          const marked = goalMarked(data, selected, goal.subject);
+                          const outcome = dailyGoalStatus(target, seconds, selected, today, marked);
                           return (
                             <li key={goal.subject}>
                               <strong>{subjectName(goal.subject)}</strong>
@@ -704,7 +707,7 @@ function App() {
                                 {duration(seconds)} / {duration(target)}
                               </span>
                               <span className="goal-outcome" data-outcome={outcome}>
-                                {dailyGoalLabel(target, seconds, selected, today)}
+                                {dailyGoalLabel(target, seconds, selected, today, marked)}
                               </span>
                             </li>
                           );
@@ -735,7 +738,7 @@ function App() {
                 {dateTitle}
                 {dateControls}
               </header>
-              <TaskWeek data={data} selected={selected} today={today} select={setDay} />
+              <TaskWeek live={live} data={data} selected={selected} today={today} select={setDay} />
               <div className="surface">{taskList}</div>
             </section>
           )}
@@ -765,7 +768,7 @@ function App() {
                   />
                   <StudySubjects
                     subjects={data.subjects}
-                    goals={goals}
+                    goalTasks={goalTasks}
                     timeBySubject={timeBySubject}
                     day={selected}
                     today={today}
