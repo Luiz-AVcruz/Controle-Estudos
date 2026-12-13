@@ -30,15 +30,6 @@ fn db_error(error: rusqlite::Error) -> String {
     format!("Falha no banco de dados: {error}")
 }
 
-fn validate_day(day: NaiveDate) -> Result<()> {
-    let min = NaiveDate::from_ymd_opt(1900, 1, 1).unwrap();
-    let max = NaiveDate::from_ymd_opt(9998, 12, 31).unwrap();
-    if !(min..=max).contains(&day) {
-        return Err("A data deve estar entre 1900 e 9998.".into());
-    }
-    Ok(())
-}
-
 pub fn open(path: &Path) -> Result<Data> {
     fs::create_dir_all(path.parent().unwrap()).map_err(io_error)?;
     let connection = Connection::open(path).map_err(db_error)?;

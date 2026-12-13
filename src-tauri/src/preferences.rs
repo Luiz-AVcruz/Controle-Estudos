@@ -1,5 +1,6 @@
+use crate::schedule::{valid_time, valid_weekdays};
 use crate::{study::Result, App};
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime};
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -89,19 +90,15 @@ impl Preferences {
     fn validate(&mut self) -> Result<()> {
         let mut ids = HashSet::new();
         for reminder in &mut self.reminders {
-            let time = NaiveTime::parse_from_str(&reminder.time, "%H:%M");
             if reminder.id == 0
                 || reminder.id >= 1 << 53
                 || !ids.insert(reminder.id)
-                || !time.is_ok_and(|time| time.format("%H:%M").to_string() == reminder.time)
+                || !valid_time(&reminder.time)
             {
                 return Err("Lembrete inválido. Use um horário no formato HH:MM.".into());
             }
             reminder.weekdays.sort_unstable();
-            if reminder.weekdays.is_empty()
-                || reminder.weekdays.iter().any(|day| !(1..=7).contains(day))
-                || reminder.weekdays.windows(2).any(|days| days[0] == days[1])
-            {
+            if !valid_weekdays(&reminder.weekdays) {
                 return Err("Selecione pelo menos um dia da semana para cada lembrete.".into());
             }
         }

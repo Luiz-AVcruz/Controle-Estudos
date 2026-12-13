@@ -1,4 +1,5 @@
-use super::{db_error, validate_day};
+use super::db_error;
+use crate::schedule::validate_day;
 use crate::study::Result;
 use chrono::NaiveDate;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -138,12 +139,10 @@ pub fn save_review(
         .flatten()
         .map(|value| AudioFormat::parse(&value))
         .transpose()?;
-    let format = replacement
-        .map(|(format, _)| format)
-        .or_else(|| match audio {
-            AudioChange::Keep => existing_format,
-            AudioChange::Remove | AudioChange::Replace(_) => None,
-        });
+    let format = replacement.map(|(format, _)| format).or(match audio {
+        AudioChange::Keep => existing_format,
+        AudioChange::Remove | AudioChange::Replace(_) => None,
+    });
     let result = Review {
         note: note.to_owned(),
         next_step: next_step.to_owned(),
@@ -212,8 +211,8 @@ pub(super) fn validate_reviews(connection: &Connection) -> Result<BTreeSet<Naive
         if day_len != 10
             || note_len < 0
             || next_len < 0
-            || format_len.is_some_and(|n| n < 0 || n > 4)
-            || audio_len.is_some_and(|n| n < 0 || n > MAX_AUDIO as i64)
+            || format_len.is_some_and(|n| !(0..=4).contains(&n))
+            || audio_len.is_some_and(|n| !(0..=MAX_AUDIO as i64).contains(&n))
             || note_len > MAX_NOTE as i64
             || next_len > MAX_NEXT_STEP as i64
         {

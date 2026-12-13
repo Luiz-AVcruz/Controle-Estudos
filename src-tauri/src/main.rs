@@ -2,6 +2,7 @@
 
 mod preferences;
 mod review_commands;
+mod schedule;
 mod storage;
 mod study;
 

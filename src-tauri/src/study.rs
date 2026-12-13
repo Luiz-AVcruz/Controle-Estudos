@@ -1,3 +1,4 @@
+use crate::schedule::{valid_time, valid_weekdays, validate_day};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
@@ -80,10 +81,11 @@ pub struct TaskTiming {
 
 impl TaskTiming {
     fn validate(&self) -> Result<()> {
-        if self.time.as_ref().map_or(self.notify, |value| {
-            !chrono::NaiveTime::parse_from_str(value, "%H:%M")
-                .is_ok_and(|t| t.format("%H:%M").to_string() == *value)
-        }) {
+        if self
+            .time
+            .as_deref()
+            .map_or(self.notify, |time| !valid_time(time))
+        {
             return Err("Informe um horário válido no formato HH:MM.".into());
         }
         Ok(())
@@ -121,6 +123,29 @@ struct Routine {
     #[serde(default)]
     until: Option<NaiveDate>,
 }
+
+impl Routine {
+    fn scheduled_on(&self, day: NaiveDate) -> bool {
+        day >= self.start
+            && self.until.is_none_or(|end| day <= end)
+            && self.weekdays.contains(&day.weekday().number_from_monday())
+    }
+
+    fn is_valid(&self) -> bool {
+        let mut dates = std::collections::HashSet::new();
+        self.timing.validate().is_ok()
+            && title(self.title.clone()).is_ok()
+            && validate_day(self.start).is_ok()
+            && self
+                .until
+                .is_none_or(|end| validate_day(end).is_ok() && end >= self.start)
+            && valid_weekdays(&self.weekdays)
+            && self.done.iter().chain(&self.skipped).all(|&day| {
+                validate_day(day).is_ok() && self.scheduled_on(day) && dates.insert(day)
+            })
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Session {
     id: Id,
@@ -304,29 +329,6 @@ fn validate_session_note(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_day(day: NaiveDate) -> Result<()> {
-    let min = NaiveDate::from_ymd_opt(1900, 1, 1).unwrap();
-    let max = NaiveDate::from_ymd_opt(9998, 12, 31).unwrap();
-    if !(min..=max).contains(&day) {
-        return Err("A data deve estar entre 1900 e 9998.".into());
-    }
-    Ok(())
-}
-
-fn validate_weekdays(weekdays: &[u32]) -> Result<()> {
-    let unique = weekdays
-        .iter()
-        .copied()
-        .collect::<std::collections::HashSet<_>>();
-    if weekdays.is_empty()
-        || weekdays.iter().any(|day| !(1..=7).contains(day))
-        || unique.len() != weekdays.len()
-    {
-        return Err("Escolha ao menos um dia da semana, sem repetições.".into());
-    }
-    Ok(())
-}
-
 impl Data {
     fn routine_occurrence_mut(&mut self, id: Id, day: NaiveDate) -> Result<&mut Routine> {
         validate_day(day)?;
@@ -335,11 +337,7 @@ impl Data {
             .iter_mut()
             .find(|routine| routine.id == id)
             .ok_or("Diária não encontrada.")?;
-        let weekday = day.weekday().num_days_from_monday() + 1;
-        if day < routine.start
-            || routine.until.is_some_and(|until| day > until)
-            || !routine.weekdays.contains(&weekday)
-        {
+        if !routine.scheduled_on(day) {
             return Err("Esta diária não está prevista para esta data.".into());
         }
         Ok(routine)
@@ -436,9 +434,7 @@ impl Data {
             .iter()
             .filter(|r| {
                 r.timing.due(&time)
-                    && r.start <= day
-                    && r.until.is_none_or(|end| day <= end)
-                    && r.weekdays.contains(&day.weekday().number_from_monday())
+                    && r.scheduled_on(day)
                     && !r.skipped.contains(&day)
                     && !r.done.contains(&day)
             })
@@ -687,7 +683,9 @@ impl Data {
             } => {
                 let title = title(value)?;
                 validate_day(start)?;
-                validate_weekdays(&weekdays)?;
+                if !valid_weekdays(&weekdays) {
+                    return Err("Escolha ao menos um dia da semana, sem repetições.".into());
+                }
                 timing.validate()?;
                 let id = self.id()?;
                 self.routines.push(Routine {
@@ -1074,33 +1072,7 @@ impl Data {
                     && t.completed_on
                         .is_none_or(|date| date >= t.day && validate_day(date).is_ok())
             })
-            && self.routines.iter().all(|routine| {
-                let valid_occurrences = |days: &[NaiveDate]| {
-                    let unique = days.iter().copied().collect::<HashSet<_>>();
-                    unique.len() == days.len()
-                        && days.iter().all(|day| {
-                            validate_day(*day).is_ok()
-                                && *day >= routine.start
-                                && routine.until.is_none_or(|until| *day <= until)
-                                && routine
-                                    .weekdays
-                                    .contains(&(day.weekday().num_days_from_monday() + 1))
-                        })
-                };
-                routine.timing.validate().is_ok()
-                    && title(routine.title.clone()).is_ok()
-                    && validate_day(routine.start).is_ok()
-                    && routine
-                        .until
-                        .is_none_or(|until| validate_day(until).is_ok() && until >= routine.start)
-                    && validate_weekdays(&routine.weekdays).is_ok()
-                    && valid_occurrences(&routine.done)
-                    && valid_occurrences(&routine.skipped)
-                    && routine
-                        .done
-                        .iter()
-                        .all(|day| !routine.skipped.contains(day))
-            })
+            && self.routines.iter().all(Routine::is_valid)
             && self
                 .goals
                 .iter()
