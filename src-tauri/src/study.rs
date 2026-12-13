@@ -1,6 +1,8 @@
-use crate::schedule::{valid_time, valid_weekdays, validate_day};
+use crate::schedule::validate_day;
+mod tasks;
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
+use tasks::{Routine, Task, TaskTiming};
 
 pub type Result<T> = std::result::Result<T, String>;
 type Id = u64;
@@ -72,80 +74,6 @@ struct Planned {
     day: NaiveDate,
     exercise: Id,
 }
-#[derive(Clone, Debug, Deserialize, Serialize, Default)]
-#[serde(default)]
-pub struct TaskTiming {
-    time: Option<String>,
-    notify: bool,
-}
-
-impl TaskTiming {
-    fn validate(&self) -> Result<()> {
-        if self
-            .time
-            .as_deref()
-            .map_or(self.notify, |time| !valid_time(time))
-        {
-            return Err("Informe um horário válido no formato HH:MM.".into());
-        }
-        Ok(())
-    }
-    fn due(&self, time: &str) -> bool {
-        self.notify && self.time.as_deref() == Some(time)
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct Task {
-    id: Id,
-    day: NaiveDate,
-    title: String,
-    done: bool,
-    #[serde(default)]
-    timing: TaskTiming,
-    #[serde(default)]
-    carry: bool,
-    #[serde(default)]
-    completed_on: Option<NaiveDate>,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct Routine {
-    #[serde(default)]
-    timing: TaskTiming,
-    id: Id,
-    title: String,
-    start: NaiveDate,
-    weekdays: Vec<u32>,
-    #[serde(default)]
-    done: Vec<NaiveDate>,
-    #[serde(default)]
-    skipped: Vec<NaiveDate>,
-    #[serde(default)]
-    until: Option<NaiveDate>,
-}
-
-impl Routine {
-    fn scheduled_on(&self, day: NaiveDate) -> bool {
-        day >= self.start
-            && self.until.is_none_or(|end| day <= end)
-            && self.weekdays.contains(&day.weekday().number_from_monday())
-    }
-
-    fn is_valid(&self) -> bool {
-        let mut dates = std::collections::HashSet::new();
-        self.timing.validate().is_ok()
-            && title(self.title.clone()).is_ok()
-            && validate_day(self.start).is_ok()
-            && self
-                .until
-                .is_none_or(|end| validate_day(end).is_ok() && end >= self.start)
-            && valid_weekdays(&self.weekdays)
-            && self.done.iter().chain(&self.skipped).all(|&day| {
-                validate_day(day).is_ok() && self.scheduled_on(day) && dates.insert(day)
-            })
-    }
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Session {
     id: Id,
@@ -330,19 +258,6 @@ fn validate_session_note(value: &str) -> Result<()> {
 }
 
 impl Data {
-    fn routine_occurrence_mut(&mut self, id: Id, day: NaiveDate) -> Result<&mut Routine> {
-        validate_day(day)?;
-        let routine = self
-            .routines
-            .iter_mut()
-            .find(|routine| routine.id == id)
-            .ok_or("Diária não encontrada.")?;
-        if !routine.scheduled_on(day) {
-            return Err("Esta diária não está prevista para esta data.".into());
-        }
-        Ok(routine)
-    }
-
     fn id(&mut self) -> Result<Id> {
         let next_id = self
             .next_id
@@ -417,29 +332,6 @@ impl Data {
         {
             self.planned.push(Planned { day, exercise });
         }
-    }
-
-    pub fn due_tasks(&self, now: DateTime<Local>) -> Vec<(u64, String)> {
-        let day = now.date_naive();
-        let time = now.format("%H:%M").to_string();
-        let single = self
-            .tasks
-            .iter()
-            .filter(|t| {
-                !t.done && t.timing.due(&time) && (t.day == day || (t.carry && t.day < day))
-            })
-            .map(|t| (t.id, t.title.clone()));
-        let repeated = self
-            .routines
-            .iter()
-            .filter(|r| {
-                r.timing.due(&time)
-                    && r.scheduled_on(day)
-                    && !r.skipped.contains(&day)
-                    && !r.done.contains(&day)
-            })
-            .map(|r| (r.id, r.title.clone()));
-        single.chain(repeated).collect()
     }
 
     pub fn pending_goals(&self, day: NaiveDate, live: u64) -> Vec<(String, u64)> {
@@ -582,158 +474,6 @@ impl Data {
                         subject,
                         minutes,
                     });
-                }
-            }
-            Action::Task {
-                day,
-                title: value,
-                timing,
-                carry,
-            } => {
-                validate_day(day)?;
-                timing.validate()?;
-                let title = title(value)?;
-                let id = self.id()?;
-                self.tasks.push(Task {
-                    timing,
-                    carry,
-                    completed_on: None,
-                    id,
-                    day,
-                    title,
-                    done: false,
-                });
-            }
-            Action::EditRoutine {
-                id,
-                title: value,
-                timing,
-            } => {
-                timing.validate()?;
-                let routine = self
-                    .routines
-                    .iter_mut()
-                    .find(|r| r.id == id)
-                    .ok_or("Afazer não encontrado.")?;
-                routine.title = title(value)?;
-                routine.timing = timing;
-            }
-            Action::RenameTask {
-                id,
-                title: value,
-                timing,
-                carry,
-            } => {
-                timing.validate()?;
-                let title = title(value)?;
-                let task = self
-                    .tasks
-                    .iter_mut()
-                    .find(|task| task.id == id)
-                    .ok_or("Afazer não encontrado.")?;
-                task.title = title;
-                task.timing = timing;
-                if !task.done {
-                    task.carry = carry;
-                }
-            }
-            Action::MoveTask {
-                id,
-                day,
-                destination,
-            } => {
-                validate_day(destination)?;
-                let task = self
-                    .tasks
-                    .iter_mut()
-                    .find(|task| task.id == id)
-                    .ok_or("Afazer não encontrado.")?;
-                if task.day != day {
-                    return Err("Afazer não encontrado nesta data.".into());
-                }
-                task.day = destination;
-                if task.completed_on.is_some() {
-                    task.completed_on = Some(destination);
-                }
-            }
-            Action::ToggleTask { id, day } => {
-                let task = self
-                    .tasks
-                    .iter_mut()
-                    .find(|t| t.id == id)
-                    .ok_or("Afazer não encontrado.")?;
-                if task.carry && !task.done {
-                    let date = day.unwrap_or(task.day);
-                    validate_day(date)?;
-                    if date < task.day || date > now.date_naive().max(task.day) {
-                        return Err("Data de conclusão inválida.".into());
-                    }
-                    task.completed_on = Some(date);
-                } else {
-                    task.completed_on = None;
-                }
-                task.done = !task.done;
-            }
-            Action::DeleteTask { id } => self.tasks.retain(|task| task.id != id),
-            Action::AddRoutine {
-                timing,
-                title: value,
-                start,
-                weekdays,
-            } => {
-                let title = title(value)?;
-                validate_day(start)?;
-                if !valid_weekdays(&weekdays) {
-                    return Err("Escolha ao menos um dia da semana, sem repetições.".into());
-                }
-                timing.validate()?;
-                let id = self.id()?;
-                self.routines.push(Routine {
-                    timing,
-                    id,
-                    title,
-                    start,
-                    weekdays,
-                    done: Vec::new(),
-                    skipped: Vec::new(),
-                    until: None,
-                });
-            }
-            Action::ToggleRoutine { id, day } => {
-                let routine = self.routine_occurrence_mut(id, day)?;
-                routine.skipped.retain(|skipped| *skipped != day);
-                if let Some(index) = routine.done.iter().position(|done| *done == day) {
-                    routine.done.remove(index);
-                } else {
-                    routine.done.push(day);
-                    routine.done.sort_unstable();
-                }
-            }
-            Action::SkipRoutine { id, day } => {
-                let routine = self.routine_occurrence_mut(id, day)?;
-                routine.done.retain(|done| *done != day);
-                if let Some(index) = routine.skipped.iter().position(|skipped| *skipped == day) {
-                    routine.skipped.remove(index);
-                } else {
-                    routine.skipped.push(day);
-                    routine.skipped.sort_unstable();
-                }
-            }
-            Action::EndRoutine { id, day } => {
-                validate_day(day)?;
-                let index = self
-                    .routines
-                    .iter()
-                    .position(|routine| routine.id == id)
-                    .ok_or("Diária não encontrada.")?;
-                let routine = &mut self.routines[index];
-                if day <= routine.start {
-                    self.routines.remove(index);
-                } else {
-                    let until = day.pred_opt().ok_or("Data inválida.")?;
-                    routine.until = Some(routine.until.map_or(until, |current| current.min(until)));
-                    routine.done.retain(|done| *done < day);
-                    routine.skipped.retain(|skipped| *skipped < day);
                 }
             }
             Action::Exercise {
@@ -1019,6 +759,16 @@ impl Data {
                     }
                 }
             }
+            action @ (Action::Task { .. }
+            | Action::RenameTask { .. }
+            | Action::MoveTask { .. }
+            | Action::EditRoutine { .. }
+            | Action::ToggleTask { .. }
+            | Action::DeleteTask { .. }
+            | Action::AddRoutine { .. }
+            | Action::ToggleRoutine { .. }
+            | Action::SkipRoutine { .. }
+            | Action::EndRoutine { .. }) => return self.apply_task(action, now),
         }
         Ok(())
     }
@@ -1064,14 +814,7 @@ impl Data {
         let valid = valid_ids
             && self.next_id < (1 << 53)
             && self.subjects.iter().all(|s| title(s.name.clone()).is_ok())
-            && self.tasks.iter().all(|t| {
-                title(t.title.clone()).is_ok()
-                    && validate_day(t.day).is_ok()
-                    && t.timing.validate().is_ok()
-                    && (t.done && t.carry) == t.completed_on.is_some()
-                    && t.completed_on
-                        .is_none_or(|date| date >= t.day && validate_day(date).is_ok())
-            })
+            && self.tasks.iter().all(Task::is_valid)
             && self.routines.iter().all(Routine::is_valid)
             && self
                 .goals
