@@ -2,6 +2,15 @@ use super::{title, Action, Data, Id, Result};
 use crate::schedule::{valid_time, valid_weekdays, validate_day};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+
+const MAX_STEPS: usize = 50;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(super) struct TaskCategory {
+    pub(super) id: Id,
+    pub(super) name: String,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(default)]
@@ -38,6 +47,12 @@ pub(super) struct Task {
     pub(super) carry: bool,
     #[serde(default)]
     pub(super) completed_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub(super) category: Option<Id>,
+    #[serde(default)]
+    pub(super) steps: Vec<String>,
+    #[serde(default)]
+    pub(super) checked: BTreeMap<NaiveDate, Vec<usize>>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Routine {
@@ -53,6 +68,12 @@ pub(super) struct Routine {
     pub(super) skipped: Vec<NaiveDate>,
     #[serde(default)]
     pub(super) until: Option<NaiveDate>,
+    #[serde(default)]
+    pub(super) category: Option<Id>,
+    #[serde(default)]
+    pub(super) steps: Vec<String>,
+    #[serde(default)]
+    pub(super) checked: BTreeMap<NaiveDate, Vec<usize>>,
 }
 
 impl Routine {
@@ -74,6 +95,14 @@ impl Routine {
             && self.done.iter().chain(&self.skipped).all(|&day| {
                 validate_day(day).is_ok() && self.scheduled_on(day) && dates.insert(day)
             })
+            && valid_steps(&self.steps)
+            && self.checked.iter().all(|(day, checked)| {
+                validate_day(*day).is_ok()
+                    && self.scheduled_on(*day)
+                    && !self.skipped.contains(day)
+                    && !self.done.contains(day)
+                    && valid_checked(checked, self.steps.len())
+            })
     }
 }
 
@@ -86,7 +115,136 @@ impl Task {
             && self
                 .completed_on
                 .is_none_or(|date| date >= self.day && super::validate_day(date).is_ok())
+            && valid_steps(&self.steps)
+            && self.checked.iter().all(|(day, checked)| {
+                *day == self.day && !self.done && valid_checked(checked, self.steps.len())
+            })
     }
+}
+
+fn valid_steps(steps: &[String]) -> bool {
+    if steps.len() > MAX_STEPS {
+        return false;
+    }
+    steps.iter().all(|step| {
+        let normalized = step.trim();
+        !normalized.is_empty() && normalized.chars().count() <= 120
+    })
+}
+
+fn valid_checked(checked: &[usize], step_count: usize) -> bool {
+    let unique = checked.iter().copied().collect::<HashSet<_>>();
+    !checked.is_empty()
+        && checked.len() < step_count
+        && unique.len() == checked.len()
+        && checked.iter().all(|index| *index < step_count)
+}
+
+fn toggle_step_progress(
+    step_count: usize,
+    was_done: bool,
+    mut checked: Vec<usize>,
+    index: usize,
+) -> (bool, Vec<usize>) {
+    if was_done || checked.contains(&index) {
+        checked.retain(|checked_index| *checked_index != index);
+    } else {
+        checked.push(index);
+    }
+    checked.sort_unstable();
+    let done = step_count > 0 && checked.len() == step_count;
+    if done {
+        (true, Vec::new())
+    } else {
+        (false, checked)
+    }
+}
+
+fn clean_steps(steps: Vec<String>) -> Result<Vec<String>> {
+    let steps = steps
+        .into_iter()
+        .map(|step| step.trim().to_owned())
+        .filter(|step| !step.is_empty())
+        .collect::<Vec<_>>();
+    valid_steps(&steps)
+        .then_some(steps)
+        .ok_or("Use até 50 etapas, com nomes únicos de até 120 caracteres.".into())
+}
+
+fn validate_category(categories: &[TaskCategory], category: Option<Id>) -> Result<()> {
+    if category.is_some_and(|id| !categories.iter().any(|item| item.id == id)) {
+        return Err("Categoria não encontrada.".into());
+    }
+    Ok(())
+}
+
+fn remap_checked(
+    old_steps: &[String],
+    new_steps: &[String],
+    checked: &BTreeMap<NaiveDate, Vec<usize>>,
+) -> BTreeMap<NaiveDate, Vec<usize>> {
+    checked
+        .iter()
+        .filter_map(|(day, indices)| {
+            let mut mapped = Vec::new();
+            let mut used = HashSet::new();
+            let mut old_indices = indices.clone();
+            old_indices.sort_unstable();
+            for old_index in old_indices {
+                let Some(name) = old_steps.get(old_index) else {
+                    continue;
+                };
+                if let Some(new_index) =
+                    new_steps.iter().enumerate().find_map(|(index, new_name)| {
+                        (!used.contains(&index) && new_name.to_lowercase() == name.to_lowercase())
+                            .then_some(index)
+                    })
+                {
+                    used.insert(new_index);
+                    mapped.push(new_index);
+                }
+            }
+            mapped.sort_unstable();
+            (!mapped.is_empty()).then_some((*day, mapped))
+        })
+        .collect()
+}
+
+pub(super) fn validate_collection(data: &Data) -> bool {
+    let category_names = data
+        .categories
+        .iter()
+        .map(|category| category.name.to_lowercase())
+        .collect::<HashSet<_>>();
+    let all_ids = data
+        .tasks
+        .iter()
+        .map(|task| task.id)
+        .chain(data.routines.iter().map(|routine| routine.id))
+        .collect::<Vec<_>>();
+    let ordered = data.task_order.iter().copied().collect::<HashSet<_>>();
+
+    category_names.len() == data.categories.len()
+        && data
+            .categories
+            .iter()
+            .all(|category| super::title(category.name.clone()).is_ok())
+        && data.tasks.iter().all(|task| {
+            task.is_valid()
+                && task
+                    .category
+                    .is_none_or(|id| data.categories.iter().any(|c| c.id == id))
+        })
+        && data.routines.iter().all(|routine| {
+            routine.is_valid()
+                && routine
+                    .category
+                    .is_none_or(|id| data.categories.iter().any(|c| c.id == id))
+        })
+        && (data.task_order.is_empty()
+            || (data.task_order.len() == all_ids.len()
+                && ordered.len() == data.task_order.len()
+                && all_ids.iter().all(|id| ordered.contains(id))))
 }
 
 impl Data {
@@ -135,10 +293,14 @@ impl Data {
                 title: value,
                 timing,
                 carry,
+                category,
+                steps,
             } => {
                 super::validate_day(day)?;
                 timing.validate()?;
                 let title = super::title(value)?;
+                validate_category(&self.categories, category)?;
+                let steps = clean_steps(steps)?;
                 let id = self.id()?;
                 self.tasks.push(Task {
                     timing,
@@ -148,22 +310,56 @@ impl Data {
                     day,
                     title,
                     done: false,
+                    category,
+                    steps,
+                    checked: BTreeMap::new(),
                 });
+                if !self.task_order.is_empty() {
+                    self.task_order.push(id);
+                }
                 Ok(())
             }
             Action::EditRoutine {
                 id,
                 title: value,
                 timing,
+                category,
+                steps,
             } => {
                 timing.validate()?;
-                let routine = self
+                let title = super::title(value)?;
+                validate_category(&self.categories, category)?;
+                let steps = clean_steps(steps)?;
+                let index = self
                     .routines
-                    .iter_mut()
-                    .find(|r| r.id == id)
+                    .iter()
+                    .position(|routine| routine.id == id)
                     .ok_or("Afazer não encontrado.")?;
-                routine.title = super::title(value)?;
+                let remapped = remap_checked(
+                    &self.routines[index].steps,
+                    &steps,
+                    &self.routines[index].checked,
+                );
+                let routine = &mut self.routines[index];
+                routine.title = title;
                 routine.timing = timing;
+                routine.category = category;
+                routine.steps = steps;
+                routine.checked = remapped;
+                let completed = routine
+                    .checked
+                    .iter()
+                    .filter_map(|(day, checked)| {
+                        (checked.len() == routine.steps.len()).then_some(*day)
+                    })
+                    .collect::<Vec<_>>();
+                for day in completed {
+                    routine.checked.remove(&day);
+                    if !routine.done.contains(&day) {
+                        routine.done.push(day);
+                    }
+                }
+                routine.done.sort_unstable();
                 Ok(())
             }
             Action::RenameTask {
@@ -171,18 +367,38 @@ impl Data {
                 title: value,
                 timing,
                 carry,
+                category,
+                steps,
             } => {
                 timing.validate()?;
                 let title = super::title(value)?;
-                let task = self
+                validate_category(&self.categories, category)?;
+                let steps = clean_steps(steps)?;
+                let index = self
                     .tasks
-                    .iter_mut()
-                    .find(|task| task.id == id)
+                    .iter()
+                    .position(|task| task.id == id)
                     .ok_or("Afazer não encontrado.")?;
+                let remapped =
+                    remap_checked(&self.tasks[index].steps, &steps, &self.tasks[index].checked);
+                let task = &mut self.tasks[index];
                 task.title = title;
                 task.timing = timing;
+                task.category = category;
+                task.steps = steps;
+                task.checked = remapped;
                 if !task.done {
                     task.carry = carry;
+                }
+                if !task.done && !task.steps.is_empty() {
+                    let completed = task.checked.iter().find_map(|(day, checked)| {
+                        (checked.len() == task.steps.len()).then_some(*day)
+                    });
+                    if let Some(day) = completed {
+                        task.checked.remove(&day);
+                        task.done = true;
+                        task.completed_on = task.carry.then_some(now.date_naive().max(task.day));
+                    }
                 }
                 Ok(())
             }
@@ -200,9 +416,13 @@ impl Data {
                 if task.day != day {
                     return Err("Afazer não encontrado nesta data.".into());
                 }
+                let mut checked = task.checked.remove(&task.day);
                 task.day = destination;
                 if task.completed_on.is_some() {
                     task.completed_on = Some(destination);
+                }
+                if let Some(checked) = checked.take() {
+                    task.checked.insert(destination, checked);
                 }
                 Ok(())
             }
@@ -223,10 +443,47 @@ impl Data {
                     task.completed_on = None;
                 }
                 task.done = !task.done;
+                task.checked.remove(&task.day);
+                Ok(())
+            }
+            Action::ToggleTaskStep { id, day, index } => {
+                super::validate_day(day)?;
+                let task = self
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.id == id)
+                    .ok_or("Afazer não encontrado.")?;
+                if index >= task.steps.len() {
+                    return Err("Etapa não encontrada.".into());
+                }
+                let progress_day = task.day;
+                if (!task.carry && day != task.day)
+                    || day < task.day
+                    || (task.carry && day > now.date_naive().max(task.day))
+                {
+                    return Err("Data de conclusão inválida.".into());
+                }
+                let checked = if task.done {
+                    (0..task.steps.len()).collect::<Vec<_>>()
+                } else {
+                    task.checked.remove(&progress_day).unwrap_or_default()
+                };
+                let (done, checked) =
+                    toggle_step_progress(task.steps.len(), task.done, checked, index);
+                task.done = done;
+                if done {
+                    task.completed_on = task.carry.then_some(day);
+                } else {
+                    task.completed_on = None;
+                }
+                if !done && !checked.is_empty() {
+                    task.checked.insert(progress_day, checked);
+                }
                 Ok(())
             }
             Action::DeleteTask { id } => {
                 self.tasks.retain(|task| task.id != id);
+                self.task_order.retain(|task_id| *task_id != id);
                 Ok(())
             }
             Action::AddRoutine {
@@ -234,6 +491,8 @@ impl Data {
                 title: value,
                 start,
                 weekdays,
+                category,
+                steps,
             } => {
                 let title = super::title(value)?;
                 super::validate_day(start)?;
@@ -241,6 +500,8 @@ impl Data {
                     return Err("Escolha ao menos um dia da semana, sem repetições.".into());
                 }
                 timing.validate()?;
+                validate_category(&self.categories, category)?;
+                let steps = clean_steps(steps)?;
                 let id = self.id()?;
                 self.routines.push(Routine {
                     timing,
@@ -251,12 +512,141 @@ impl Data {
                     done: Vec::new(),
                     skipped: Vec::new(),
                     until: None,
+                    category,
+                    steps,
+                    checked: BTreeMap::new(),
                 });
+                if !self.task_order.is_empty() {
+                    self.task_order.push(id);
+                }
+                Ok(())
+            }
+            Action::ToggleRoutineStep { id, day, index } => {
+                let routine = self.routine_occurrence_mut(id, day)?;
+                if index >= routine.steps.len() {
+                    return Err("Etapa não encontrada.".into());
+                }
+                routine.skipped.retain(|skipped| *skipped != day);
+                let checked = if routine.done.contains(&day) {
+                    (0..routine.steps.len()).collect::<Vec<_>>()
+                } else {
+                    routine.checked.remove(&day).unwrap_or_default()
+                };
+                let was_done = routine.done.contains(&day);
+                let (done, checked) =
+                    toggle_step_progress(routine.steps.len(), was_done, checked, index);
+                if !done {
+                    routine.done.retain(|done| *done != day);
+                }
+                if done {
+                    if !routine.done.contains(&day) {
+                        routine.done.push(day);
+                        routine.done.sort_unstable();
+                    }
+                } else if !checked.is_empty() {
+                    routine.checked.insert(day, checked);
+                }
+                Ok(())
+            }
+            Action::Category { name } => {
+                let name = super::title(name)?;
+                if self
+                    .categories
+                    .iter()
+                    .any(|category| category.name.to_lowercase() == name.to_lowercase())
+                {
+                    return Err("Essa categoria já existe.".into());
+                }
+                let id = self.id()?;
+                self.categories.push(TaskCategory { id, name });
+                Ok(())
+            }
+            Action::RenameCategory { id, name } => {
+                let name = super::title(name)?;
+                if self.categories.iter().any(|category| {
+                    category.id != id && category.name.to_lowercase() == name.to_lowercase()
+                }) {
+                    return Err("Essa categoria já existe.".into());
+                }
+                let category = self
+                    .categories
+                    .iter_mut()
+                    .find(|category| category.id == id)
+                    .ok_or("Categoria não encontrada.")?;
+                category.name = name;
+                Ok(())
+            }
+            Action::DeleteCategory { id } => {
+                self.categories.retain(|category| category.id != id);
+                for task in &mut self.tasks {
+                    if task.category == Some(id) {
+                        task.category = None;
+                    }
+                }
+                for routine in &mut self.routines {
+                    if routine.category == Some(id) {
+                        routine.category = None;
+                    }
+                }
+                Ok(())
+            }
+            Action::ReorderCategories { ids } => {
+                let expected = self
+                    .categories
+                    .iter()
+                    .map(|category| category.id)
+                    .collect::<HashSet<_>>();
+                let received = ids.iter().copied().collect::<HashSet<_>>();
+                if ids.len() != self.categories.len()
+                    || received.len() != ids.len()
+                    || expected != received
+                {
+                    return Err("A ordem das categorias está inválida.".into());
+                }
+                let mut reordered = Vec::with_capacity(ids.len());
+                for id in ids {
+                    let index = self
+                        .categories
+                        .iter()
+                        .position(|category| category.id == id)
+                        .ok_or("Categoria não encontrada.")?;
+                    reordered.push(self.categories[index].clone());
+                }
+                self.categories = reordered;
+                Ok(())
+            }
+            Action::ReorderTasks { ids, id, category } => {
+                let expected = self
+                    .tasks
+                    .iter()
+                    .map(|task| task.id)
+                    .chain(self.routines.iter().map(|routine| routine.id))
+                    .collect::<HashSet<_>>();
+                let received = ids.iter().copied().collect::<HashSet<_>>();
+                if ids.len() != expected.len()
+                    || received.len() != ids.len()
+                    || expected != received
+                {
+                    return Err("A ordem dos afazeres está inválida.".into());
+                }
+                if !expected.contains(&id) {
+                    return Err("Afazer não encontrado.".into());
+                }
+                validate_category(&self.categories, category)?;
+                if let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) {
+                    task.category = category;
+                } else if let Some(routine) =
+                    self.routines.iter_mut().find(|routine| routine.id == id)
+                {
+                    routine.category = category;
+                }
+                self.task_order = ids;
                 Ok(())
             }
             Action::ToggleRoutine { id, day } => {
                 let routine = self.routine_occurrence_mut(id, day)?;
                 routine.skipped.retain(|d| *d != day);
+                routine.checked.remove(&day);
                 if let Some(index) = routine.done.iter().position(|d| *d == day) {
                     routine.done.remove(index);
                 } else {
@@ -268,6 +658,7 @@ impl Data {
             Action::SkipRoutine { id, day } => {
                 let routine = self.routine_occurrence_mut(id, day)?;
                 routine.done.retain(|d| *d != day);
+                routine.checked.remove(&day);
                 if let Some(index) = routine.skipped.iter().position(|d| *d == day) {
                     routine.skipped.remove(index);
                 } else {
@@ -286,11 +677,13 @@ impl Data {
                 let routine = &mut self.routines[index];
                 if day <= routine.start {
                     self.routines.remove(index);
+                    self.task_order.retain(|task_id| *task_id != id);
                 } else {
                     let until = day.pred_opt().ok_or("Data inválida.")?;
                     routine.until = Some(routine.until.map_or(until, |current| current.min(until)));
                     routine.done.retain(|d| *d < day);
                     routine.skipped.retain(|d| *d < day);
+                    routine.checked.retain(|checked_day, _| *checked_day < day);
                 }
                 Ok(())
             }
