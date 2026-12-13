@@ -108,7 +108,7 @@ export function Calendar({
   reviewDays,
   openReview,
 }: PeriodViewProps & {
-  destination: 'plan' | 'history';
+  destination: 'plan' | 'tasks' | 'history';
   openDay: (day: Day) => void;
   reviewDays: readonly Day[];
   openReview: (day: Day, opener: HTMLButtonElement) => void;
@@ -335,7 +335,13 @@ export function Calendar({
           live={live}
           highlightShiftedStudy={highlightShiftedStudy}
           open={() => openDay(previewDay)}
-          openLabel={destination === 'plan' ? 'Abrir em Estudo' : 'Abrir no Histórico'}
+          openLabel={
+            destination === 'tasks'
+              ? 'Abrir em Afazeres'
+              : destination === 'plan'
+                ? 'Abrir em Estudo'
+                : 'Abrir no Histórico'
+          }
           hasReview={reviewed.has(previewDay)}
           openReview={(opener) => openReview(previewDay, opener)}
         />

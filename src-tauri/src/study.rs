@@ -18,6 +18,7 @@ pub struct Data {
     exercises: Vec<Exercise>,
     planned: Vec<Planned>,
     tasks: Vec<Task>,
+    routines: Vec<Routine>,
     sessions: Vec<Session>,
     pub active: Option<Active>,
 }
@@ -76,6 +77,19 @@ struct Task {
     day: NaiveDate,
     title: String,
     done: bool,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Routine {
+    id: Id,
+    title: String,
+    start: NaiveDate,
+    weekdays: Vec<u32>,
+    #[serde(default)]
+    done: Vec<NaiveDate>,
+    #[serde(default)]
+    skipped: Vec<NaiveDate>,
+    #[serde(default)]
+    until: Option<NaiveDate>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Session {
@@ -144,6 +158,23 @@ pub enum Action {
     },
     DeleteTask {
         id: Id,
+    },
+    AddRoutine {
+        title: String,
+        start: NaiveDate,
+        weekdays: Vec<u32>,
+    },
+    ToggleRoutine {
+        id: Id,
+        day: NaiveDate,
+    },
+    SkipRoutine {
+        id: Id,
+        day: NaiveDate,
+    },
+    EndRoutine {
+        id: Id,
+        day: NaiveDate,
     },
     Exercise {
         day: NaiveDate,
@@ -235,7 +266,38 @@ fn validate_day(day: NaiveDate) -> Result<()> {
     Ok(())
 }
 
+fn validate_weekdays(weekdays: &[u32]) -> Result<()> {
+    let unique = weekdays
+        .iter()
+        .copied()
+        .collect::<std::collections::HashSet<_>>();
+    if weekdays.is_empty()
+        || weekdays.iter().any(|day| !(1..=7).contains(day))
+        || unique.len() != weekdays.len()
+    {
+        return Err("Escolha ao menos um dia da semana, sem repetições.".into());
+    }
+    Ok(())
+}
+
 impl Data {
+    fn routine_occurrence_mut(&mut self, id: Id, day: NaiveDate) -> Result<&mut Routine> {
+        validate_day(day)?;
+        let routine = self
+            .routines
+            .iter_mut()
+            .find(|routine| routine.id == id)
+            .ok_or("Diária não encontrada.")?;
+        let weekday = day.weekday().num_days_from_monday() + 1;
+        if day < routine.start
+            || routine.until.is_some_and(|until| day > until)
+            || !routine.weekdays.contains(&weekday)
+        {
+            return Err("Esta diária não está prevista para esta data.".into());
+        }
+        Ok(routine)
+    }
+
     fn id(&mut self) -> Result<Id> {
         let next_id = self
             .next_id
@@ -497,6 +559,62 @@ impl Data {
                 task.done = !task.done;
             }
             Action::DeleteTask { id } => self.tasks.retain(|task| task.id != id),
+            Action::AddRoutine {
+                title: value,
+                start,
+                weekdays,
+            } => {
+                let title = title(value)?;
+                validate_day(start)?;
+                validate_weekdays(&weekdays)?;
+                let id = self.id()?;
+                self.routines.push(Routine {
+                    id,
+                    title,
+                    start,
+                    weekdays,
+                    done: Vec::new(),
+                    skipped: Vec::new(),
+                    until: None,
+                });
+            }
+            Action::ToggleRoutine { id, day } => {
+                let routine = self.routine_occurrence_mut(id, day)?;
+                routine.skipped.retain(|skipped| *skipped != day);
+                if let Some(index) = routine.done.iter().position(|done| *done == day) {
+                    routine.done.remove(index);
+                } else {
+                    routine.done.push(day);
+                    routine.done.sort_unstable();
+                }
+            }
+            Action::SkipRoutine { id, day } => {
+                let routine = self.routine_occurrence_mut(id, day)?;
+                routine.done.retain(|done| *done != day);
+                if let Some(index) = routine.skipped.iter().position(|skipped| *skipped == day) {
+                    routine.skipped.remove(index);
+                } else {
+                    routine.skipped.push(day);
+                    routine.skipped.sort_unstable();
+                }
+            }
+            Action::EndRoutine { id, day } => {
+                validate_day(day)?;
+                let index = self
+                    .routines
+                    .iter()
+                    .position(|routine| routine.id == id)
+                    .ok_or("Diária não encontrada.")?;
+                let routine = &mut self.routines[index];
+                if day <= routine.start {
+                    self.routines.remove(index);
+                } else {
+                    let until = day.pred_opt().ok_or("Data inválida.")?;
+                    routine.until = Some(routine.until.map_or(until, |current| current.min(until)));
+                    routine.done.retain(|done| *done < day);
+                    routine.skipped.retain(|skipped| *skipped < day);
+                }
+            }
             Action::Exercise {
                 day,
                 subject,
@@ -818,6 +936,7 @@ impl Data {
             .iter()
             .map(|s| s.id)
             .chain(self.tasks.iter().map(|t| t.id))
+            .chain(self.routines.iter().map(|routine| routine.id))
             .chain(self.exercises.iter().map(|e| e.id))
             .chain(self.sessions.iter().map(|s| s.id))
             .all(|id| id > 0 && id <= self.next_id && ids.insert(id));
@@ -825,6 +944,32 @@ impl Data {
             && self.next_id < (1 << 53)
             && self.subjects.iter().all(|s| title(s.name.clone()).is_ok())
             && self.tasks.iter().all(|t| title(t.title.clone()).is_ok())
+            && self.routines.iter().all(|routine| {
+                let valid_occurrences = |days: &[NaiveDate]| {
+                    let unique = days.iter().copied().collect::<HashSet<_>>();
+                    unique.len() == days.len()
+                        && days.iter().all(|day| {
+                            validate_day(*day).is_ok()
+                                && *day >= routine.start
+                                && routine.until.is_none_or(|until| *day <= until)
+                                && routine
+                                    .weekdays
+                                    .contains(&(day.weekday().num_days_from_monday() + 1))
+                        })
+                };
+                title(routine.title.clone()).is_ok()
+                    && validate_day(routine.start).is_ok()
+                    && routine
+                        .until
+                        .is_none_or(|until| validate_day(until).is_ok() && until >= routine.start)
+                    && validate_weekdays(&routine.weekdays).is_ok()
+                    && valid_occurrences(&routine.done)
+                    && valid_occurrences(&routine.skipped)
+                    && routine
+                        .done
+                        .iter()
+                        .all(|day| !routine.skipped.contains(day))
+            })
             && self
                 .goals
                 .iter()
@@ -894,6 +1039,117 @@ mod tests {
             month: None,
             weekdays: Some([minutes; 7]),
         }
+    }
+
+    #[test]
+    fn recurring_routines_keep_occurrence_state_and_end_from_selected_date() {
+        let monday = Local.with_ymd_and_hms(2026, 5, 11, 10, 0, 0).unwrap();
+        let mut data = Data::default();
+        data.apply(
+            Action::AddRoutine {
+                title: "Arrumar a mesa".into(),
+                start: monday.date_naive(),
+                weekdays: vec![1, 3, 5],
+            },
+            monday,
+            None,
+        )
+        .unwrap();
+        let id = data.routines[0].id;
+        let wednesday = monday.date_naive() + Duration::days(2);
+        let friday = monday.date_naive() + Duration::days(4);
+        data.apply(
+            Action::ToggleRoutine {
+                id,
+                day: monday.date_naive(),
+            },
+            monday,
+            None,
+        )
+        .unwrap();
+        data.apply(Action::SkipRoutine { id, day: wednesday }, monday, None)
+            .unwrap();
+        data.apply(Action::EndRoutine { id, day: friday }, monday, None)
+            .unwrap();
+        assert_eq!(data.routines[0].done, vec![monday.date_naive()]);
+        assert_eq!(data.routines[0].skipped, vec![wednesday]);
+        assert_eq!(data.routines[0].until, Some(friday.pred_opt().unwrap()));
+        assert!(data
+            .apply(Action::ToggleRoutine { id, day: friday }, monday, None)
+            .is_err());
+        data.validate().unwrap();
+
+        let restored: Data = serde_json::from_str(&serde_json::to_string(&data).unwrap()).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored.routines[0].done, data.routines[0].done);
+        assert_eq!(restored.routines[0].skipped, data.routines[0].skipped);
+        assert_eq!(restored.routines[0].until, data.routines[0].until);
+
+        data.apply(
+            Action::EndRoutine {
+                id,
+                day: monday.date_naive(),
+            },
+            monday,
+            None,
+        )
+        .unwrap();
+        assert!(data.routines.is_empty());
+    }
+
+    #[test]
+    fn routine_actions_reject_invalid_schedules_and_dates() {
+        let monday = Local.with_ymd_and_hms(2026, 5, 11, 10, 0, 0).unwrap();
+        for weekdays in [vec![], vec![0], vec![1, 1], vec![8]] {
+            let mut data = Data::default();
+            assert!(data
+                .apply(
+                    Action::AddRoutine {
+                        title: "Ler".into(),
+                        start: monday.date_naive(),
+                        weekdays,
+                    },
+                    monday,
+                    None
+                )
+                .is_err());
+        }
+        let mut data = Data::default();
+        data.apply(
+            Action::AddRoutine {
+                title: "Ler".into(),
+                start: monday.date_naive(),
+                weekdays: vec![1],
+            },
+            monday,
+            None,
+        )
+        .unwrap();
+        let id = data.routines[0].id;
+        assert!(data
+            .apply(
+                Action::ToggleRoutine {
+                    id,
+                    day: monday.date_naive() + Duration::days(1)
+                },
+                monday,
+                None
+            )
+            .is_err());
+        assert!(data
+            .apply(
+                Action::ToggleRoutine {
+                    id: id + 1,
+                    day: monday.date_naive()
+                },
+                monday,
+                None
+            )
+            .is_err());
+        assert!(serde_json::from_str::<Data>(r#"{"routines":[{"id":1,"title":"Ler","start":"2026-05-11","weekdays":[],"done":[],"skipped":[],"until":null}],"next_id":1}"#).unwrap().validate().is_err());
+        let legacy: Data = serde_json::from_str(r#"{"tasks":[{"id":1,"day":"2026-05-11","title":"Tarefa antiga","done":false}],"next_id":1}"#).unwrap();
+        assert!(legacy.routines.is_empty());
+        legacy.validate().unwrap();
     }
 
     #[test]

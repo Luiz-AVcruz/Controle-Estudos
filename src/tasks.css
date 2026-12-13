@@ -1,0 +1,101 @@
+.task-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  margin-bottom: 1.1rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--rule);
+}
+.task-week button {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: center;
+  padding: 0.55rem 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--muted);
+  background: var(--calendar-sheet);
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+}
+.task-week button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+.task-week button:last-child {
+  border-radius: 0 5px 5px 0;
+}
+.task-week strong {
+  font: 500 1.65rem/1.15 var(--serif);
+  color: var(--ink);
+}
+.task-week button[aria-current] strong {
+  text-decoration: underline;
+  text-underline-offset: 0.17em;
+  text-decoration-thickness: 1px;
+}
+.task-week button[aria-pressed='true'] {
+  background: var(--calendar-selected);
+  color: var(--green);
+  box-shadow: inset 0 -3px var(--green);
+}
+.task-week button[aria-pressed='true'] strong {
+  color: inherit;
+  font-weight: bold;
+}
+.task-week button:hover:enabled {
+  background: var(--calendar-hover);
+}
+.tasks-view .planned-item {
+  min-height: 3.6rem;
+}
+.task-count {
+  font:
+    400 0.9rem/1.3 'Fira Sans',
+    system-ui,
+    sans-serif;
+  color: var(--muted);
+  margin-left: 0.4rem;
+  white-space: nowrap;
+}
+.task-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+.task-days span {
+  border-color: var(--rule);
+  padding-inline: 0;
+}
+.desk-editor[data-editor='task'] {
+  width: min(32rem, calc(100% - 1.5rem));
+  max-width: none;
+}
+.desk-editor[data-editor='task'] [hidden] {
+  display: none;
+}
+@media (max-width: 430px) {
+  .task-days {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .task-week button {
+    font-size: 0.78rem;
+  }
+  .task-week strong {
+    font-size: 1.4rem;
+  }
+}
+@media (max-width: 620px) {
+  .top nav:has(button:nth-child(6)) {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    width: 100%;
+    gap: 0;
+  }
+  .top nav:has(button:nth-child(6)) button {
+    grid-column: auto;
+    font-size: clamp(0.72rem, 3.5vw, 0.92rem);
+    padding-inline: 0;
+  }
+}

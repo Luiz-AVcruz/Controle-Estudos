@@ -21,6 +21,7 @@ import {
   dayStudy,
   duration,
   fullDayLabel,
+  firstOccurrence,
   localToday,
   parseDayLabel,
   scheduledGoalWeek,
@@ -32,13 +33,15 @@ import {
 import type { Data, Day, Session, Subject } from './study';
 import './style.css';
 import './themes.css';
+import { TaskWeek, TaskFields, repeatLabel } from './tasks';
 
 const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url).href;
 
-type View = 'plan' | 'calendar' | 'history' | 'tracking' | 'settings';
+type View = 'plan' | 'tasks' | 'calendar' | 'history' | 'tracking' | 'settings';
 type Editor =
   | { kind: 'goal'; subject?: Subject; day: Day; scope: GoalScope }
   | { kind: 'subject' | 'exercise' | 'reuse'; day: Day }
+  | { kind: 'skip_routine' | 'end_routine'; day: Day; id: number; title: string }
   | { kind: 'task'; day: Day; fromReview?: string }
   | { kind: 'delete_task' | 'delete_exercise'; day: Day; id: number; title: string }
   | { kind: 'rename_exercise' | 'rename_task' | 'move_exercise' | 'move_task'; id: number; day: Day; title: string }
@@ -54,6 +57,8 @@ type Action =
   | { type: 'daily_goal_override'; day: Day; minutes: number | null }
   | { type: 'goal_schedule'; subject?: number; month?: Day; weekdays: number[] | null }
   | { type: 'move_subject'; id: number; before: number | null }
+  | { type: 'add_routine'; title: string; start: Day; weekdays: number[] }
+  | { type: 'toggle_routine' | 'skip_routine' | 'end_routine'; day: Day; id: number }
   | { type: 'task'; day: Day; title: string }
   | { type: 'toggle_task' | 'delete_task'; id: number }
   | { type: 'exercise'; day: Day; subject: number; title: string }
@@ -129,10 +134,11 @@ function App() {
   const [day, setDay] = useState<Day>();
   const [view, setView] = useState<View>('plan');
   const [historyMode, setHistoryMode] = useState<'sessions' | 'exercises'>('sessions');
-  const [calendarDestination, setCalendarDestination] = useState<'plan' | 'history'>('plan');
+  const [calendarDestination, setCalendarDestination] = useState<'plan' | 'tasks' | 'history'>('plan');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [theme, setTheme] = useState(readTheme);
+  const [showTasks, setShowTasks] = useState(() => readPreference('horas.show-tasks') !== 'false');
   const [debug, setDebug] = useState(() => readPreference('horas.debug') === 'true');
   const [highlightShiftedStudy, setHighlightShiftedStudy] = useState(
     () => readPreference('horas.highlight-shifted-study') !== 'false',
@@ -186,7 +192,7 @@ function App() {
   }, []);
 
   useLayoutEffect(() => {
-    if ((view === 'plan' || view === 'history') && focusDay.current) {
+    if ((view === 'plan' || view === 'tasks' || view === 'history') && focusDay.current) {
       focusDay.current = false;
       dayHeading.current?.focus();
     }
@@ -206,13 +212,14 @@ function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem('horas.show-tasks', String(showTasks));
       localStorage.setItem('horas.theme', theme);
       localStorage.setItem('horas.debug', String(debug));
       localStorage.setItem('horas.highlight-shifted-study', String(highlightShiftedStudy));
     } catch {
       /* As escolhas continuam válidas para a janela aberta. */
     }
-  }, [theme, debug, highlightShiftedStudy]);
+  }, [theme, showTasks, debug, highlightShiftedStudy]);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -225,14 +232,14 @@ function App() {
     if (editor?.kind === 'start') element?.querySelector<HTMLInputElement>('[name="minutes"]')?.focus();
   }, [editor]);
 
-  function openDate(date: Day, destination: 'plan' | 'history') {
+  function openDate(date: Day, destination: 'plan' | 'tasks' | 'history') {
     focusDay.current = true;
     setDay(date);
     if (destination === 'history') setHistoryMode('sessions');
     setView(destination);
   }
 
-  function openCalendar(destination: 'plan' | 'history') {
+  function openCalendar(destination: 'plan' | 'tasks' | 'history') {
     setCalendarDestination(destination);
     setView('calendar');
   }
@@ -428,14 +435,31 @@ function App() {
         action = { type: 'plan_exercise', day: editor.day, id: Number(get(form, 'id')) };
         break;
       case 'task': {
-        const taskDay = editor.fromReview === undefined ? editor.day : parseDayLabel(get(form, 'destination'));
+        const taskDay = parseDayLabel(get(form, 'destination'));
         if (!taskDay) {
           setError('Informe uma data válida no formato DD/MM/AAAA.');
           return false;
         }
-        action = { type: 'task', day: taskDay, title };
+        const frequency = get(form, 'frequency');
+        const weekdays =
+          frequency === 'daily' ? [1, 2, 3, 4, 5, 6, 7] : new FormData(form).getAll('weekday').map(Number);
+        if (frequency === 'weekly' && !weekdays.length) {
+          setError('Selecione pelo menos um dia da semana.');
+          return false;
+        }
+        if (weekdays.length && firstOccurrence(taskDay, weekdays) > MAX_DAY) {
+          setError('Escolha uma data inicial anterior.');
+          return false;
+        }
+        action = weekdays.length
+          ? { type: 'add_routine', title, start: taskDay, weekdays }
+          : { type: 'task', day: taskDay, title };
         break;
       }
+      case 'skip_routine':
+      case 'end_routine':
+        action = { type: editor.kind, day: editor.day, id: editor.id };
+        break;
       case 'delete_task':
         action = { type: 'delete_task', id: editor.id };
         break;
@@ -482,13 +506,88 @@ function App() {
     dialog.current?.close();
     if (editor.kind === 'delete_session') sessionsHeading.current?.focus();
     if (editor.kind === 'delete_exercise' || editor.kind === 'move_exercise') exerciseHeading.current?.focus();
-    if (editor.kind === 'delete_task' || editor.kind === 'move_task') taskHeading.current?.focus();
-    if (action.type === 'task' && editor.kind === 'task' && editor.fromReview !== undefined) {
+    if (
+      editor.kind === 'end_routine' ||
+      editor.kind === 'skip_routine' ||
+      editor.kind === 'delete_task' ||
+      editor.kind === 'move_task'
+    )
+      taskHeading.current?.focus();
+    if (action.type === 'add_routine') {
+      const first = firstOccurrence(action.start, action.weekdays);
+      if (first !== selected) setNotice('Primeira ocorrência em ' + dayLabel(first) + '.');
+    } else if (
+      action.type === 'task' &&
+      editor.kind === 'task' &&
+      (editor.fromReview !== undefined || action.day !== selected)
+    ) {
       setNotice(`Afazer adicionado a ${dayLabel(action.day)}.`);
     }
     return true;
   }
 
+  const taskList = (
+    <section className="desk-list" aria-labelledby="desk-tasks">
+      <div className="between surface-head">
+        <h3 id="desk-tasks" ref={taskHeading} tabIndex={-1}>
+          Afazeres{' '}
+          {tasks.length > 0 && (
+            <small className="task-count">
+              {tasks.filter((t) => t.done).length} de {tasks.length}
+            </small>
+          )}
+        </h3>
+        <button
+          type="button"
+          className="text-action add-action"
+          onClick={() => openEditor({ kind: 'task', day: selected })}
+        >
+          Novo afazer
+        </button>
+      </div>
+      {!tasks.length && <p className="muted">Nenhum afazer planejado.</p>}
+      <PlannedItems
+        items={tasks}
+        render={(task) => (
+          <div className="planned-item" key={task.id}>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={task.done}
+                onChange={() =>
+                  void act(
+                    task.weekdays
+                      ? { type: 'toggle_routine', day: selected, id: task.id }
+                      : { type: 'toggle_task', id: task.id },
+                  )
+                }
+              />
+              <span>
+                <span className="item-title">{task.title}</span>
+                {task.weekdays && <small className="muted">{repeatLabel(task.weekdays)}</small>}
+              </span>
+            </label>
+            {task.weekdays ? (
+              <ItemActions
+                title={task.title}
+                skip={() => openEditor({ kind: 'skip_routine', day: selected, id: task.id, title: task.title })}
+                removeLabel="Encerrar repetição"
+                remove={() => openEditor({ kind: 'end_routine', day: selected, id: task.id, title: task.title })}
+              />
+            ) : (
+              <ItemActions
+                title={task.title}
+                rename={() => openEditor({ kind: 'rename_task', id: task.id, day: selected, title: task.title })}
+                move={() => openEditor({ kind: 'move_task', id: task.id, day: selected, title: task.title })}
+                removeLabel="Excluir"
+                remove={() => openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })}
+              />
+            )}
+          </div>
+        )}
+      />
+    </section>
+  );
   const dateTitle = (
     <h2 className="period-title" id="day-title" ref={dayHeading} tabIndex={-1}>
       <time dateTime={selected}>{fullDayLabel(selected)}</time>
@@ -510,7 +609,7 @@ function App() {
           type="button"
           className="date-picker-button"
           aria-label={`Abrir calendário em ${dayLabel(selected)}`}
-          onClick={() => openCalendar(view === 'history' ? 'history' : 'plan')}
+          onClick={() => openCalendar(view === 'history' || view === 'tasks' ? view : 'plan')}
         >
           {dayLabel(selected)}
         </button>
@@ -708,7 +807,15 @@ function App() {
           <button aria-current={view === 'plan' ? 'page' : undefined} onClick={() => setView('plan')}>
             Estudo
           </button>
-          <button aria-current={view === 'calendar' ? 'page' : undefined} onClick={() => openCalendar('plan')}>
+          {showTasks && (
+            <button aria-current={view === 'tasks' ? 'page' : undefined} onClick={() => setView('tasks')}>
+              Afazeres
+            </button>
+          )}
+          <button
+            aria-current={view === 'calendar' ? 'page' : undefined}
+            onClick={() => openCalendar(view === 'tasks' ? 'tasks' : 'plan')}
+          >
             Calendário
           </button>
           <button aria-current={view === 'history' ? 'page' : undefined} onClick={() => setView('history')}>
@@ -732,7 +839,7 @@ function App() {
           {notice}
         </p>
       )}
-      <fieldset className="workspace" data-view={view} disabled={busy} aria-label="Área de estudo">
+      <fieldset className="workspace" data-view={view} disabled={busy} aria-label="Área de trabalho">
         <div className="journal">
           {view === 'calendar' && (
             <Calendar
@@ -824,6 +931,16 @@ function App() {
             </section>
           )}
 
+          {view === 'tasks' && (
+            <section className="tasks-view" aria-labelledby="day-title">
+              <header className="period-heading">
+                {dateTitle}
+                {dateControls}
+              </header>
+              <TaskWeek data={data} selected={selected} today={today} select={setDay} />
+              <div className="surface">{taskList}</div>
+            </section>
+          )}
           {view === 'plan' && (
             <section aria-labelledby="day-title">
               <header className="period-heading">
@@ -969,49 +1086,7 @@ function App() {
                       }}
                     />
                   </section>
-                  <section className="desk-list" aria-labelledby="desk-tasks">
-                    <div className="between surface-head">
-                      <h3 id="desk-tasks" ref={taskHeading} tabIndex={-1}>
-                        Afazeres
-                      </h3>
-                      <button
-                        type="button"
-                        className="text-action add-action"
-                        onClick={() => openEditor({ kind: 'task', day: selected })}
-                      >
-                        Novo afazer
-                      </button>
-                    </div>
-                    {!tasks.length && <p className="muted">Nenhum afazer planejado.</p>}
-                    <PlannedItems
-                      items={tasks}
-                      render={(task) => (
-                        <div className="planned-item" key={task.id}>
-                          <label className="check">
-                            <input
-                              type="checkbox"
-                              checked={task.done}
-                              onChange={() => void act({ type: 'toggle_task', id: task.id })}
-                            />
-                            <span className="item-title">{task.title}</span>
-                          </label>
-                          <ItemActions
-                            title={task.title}
-                            rename={() =>
-                              openEditor({ kind: 'rename_task', id: task.id, day: selected, title: task.title })
-                            }
-                            move={() =>
-                              openEditor({ kind: 'move_task', id: task.id, day: selected, title: task.title })
-                            }
-                            removeLabel="Excluir"
-                            remove={() =>
-                              openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })
-                            }
-                          />
-                        </div>
-                      )}
-                    />
-                  </section>
+                  {!showTasks && taskList}
                 </div>
               </div>
             </section>
@@ -1019,6 +1094,8 @@ function App() {
 
           {view === 'settings' && (
             <Settings
+              showTasks={showTasks}
+              setShowTasks={setShowTasks}
               theme={theme}
               setTheme={setTheme}
               dailyGoalWeek={scheduledGoalWeek(data, today).weekdays}
@@ -1093,6 +1170,8 @@ function App() {
                     subject: 'Nova matéria',
                     exercise: 'Novo exercício',
                     reuse: 'Reaproveitar exercício',
+                    skip_routine: 'Retirar deste dia?',
+                    end_routine: 'Encerrar repetição?',
                     task: 'Novo afazer',
                     delete_exercise: 'Excluir exercício?',
                     delete_task: 'Excluir afazer?',
@@ -1176,6 +1255,15 @@ function App() {
                   </p>
                   <p>O tempo da sessão e de suas tentativas será excluído.</p>
                 </>
+              ) : editor.kind === 'skip_routine' ? (
+                <p>
+                  “{editor.title}” será retirado apenas de {dayLabel(editor.day)}, inclusive se já estiver concluído.
+                </p>
+              ) : editor.kind === 'end_routine' ? (
+                <p>
+                  “{editor.title}” será removido de {dayLabel(editor.day)} em diante, inclusive nas datas já concluídas.
+                  Os dias anteriores serão mantidos.
+                </p>
               ) : editor.kind === 'delete_task' || editor.kind === 'delete_exercise' ? (
                 <p>“{editor.title}” será excluído.</p>
               ) : editor.kind === 'rename_exercise' || editor.kind === 'rename_task' ? (
@@ -1268,23 +1356,8 @@ function App() {
                     if (await act(action)) dialog.current?.close();
                   }}
                 />
-              ) : editor.kind === 'task' && editor.fromReview !== undefined ? (
-                <>
-                  <label>
-                    Nome
-                    <input name="title" maxLength={160} defaultValue={editor.fromReview} required />
-                  </label>
-                  <label>
-                    Data
-                    <input
-                      name="destination"
-                      defaultValue={dayLabel(editor.day)}
-                      maxLength={10}
-                      placeholder="DD/MM/AAAA"
-                      required
-                    />
-                  </label>
-                </>
+              ) : editor.kind === 'task' ? (
+                <TaskFields day={editor.day} initial={editor.fromReview} />
               ) : editor.kind === 'reuse' ? (
                 <label>
                   Exercício
@@ -1332,12 +1405,18 @@ function App() {
                   </button>
                   <button className="primary">{studyDayAction(editor.day, today)}</button>
                 </div>
-              ) : deleting ? (
+              ) : deleting || editor.kind === 'end_routine' || editor.kind === 'skip_routine' ? (
                 <div className="inline editor-actions">
                   <button type="button" onClick={() => dialog.current?.close()}>
                     Cancelar
                   </button>
-                  <button className="danger">Excluir</button>
+                  <button className="danger">
+                    {editor.kind === 'end_routine'
+                      ? 'Encerrar'
+                      : editor.kind === 'skip_routine'
+                        ? 'Retirar'
+                        : 'Excluir'}
+                  </button>
                 </div>
               ) : (
                 <div className="inline editor-actions">

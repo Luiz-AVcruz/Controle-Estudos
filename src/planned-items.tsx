@@ -17,13 +17,15 @@ export function ItemActions({
   title,
   rename,
   move,
+  skip,
   removeLabel,
   remove,
 }: {
   title: string;
-  rename: () => void;
-  move: () => void;
-  removeLabel: 'Excluir' | 'Retirar do dia';
+  rename?: () => void;
+  move?: () => void;
+  skip?: () => void;
+  removeLabel: 'Excluir' | 'Retirar do dia' | 'Encerrar repetição';
   remove: () => void;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -56,20 +58,24 @@ export function ItemActions({
           [
             ['Editar', rename],
             ['Mover para outra data', move],
+            ['Retirar deste dia', skip],
             [removeLabel, remove],
           ] as const
-        ).map(([label, action]) => (
-          <button
-            key={label}
-            type="button"
-            onClick={() => {
-              close();
-              action();
-            }}
-          >
-            {label}
-          </button>
-        ))}
+        ).map(
+          ([label, action]) =>
+            action && (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  close();
+                  action();
+                }}
+              >
+                {label}
+              </button>
+            ),
+        )}
       </div>
     </details>
   );

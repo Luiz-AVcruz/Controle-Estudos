@@ -28,6 +28,8 @@ export function readTheme(): Theme {
 export function Settings({
   theme,
   setTheme,
+  showTasks,
+  setShowTasks,
   dailyGoalWeek,
   editDailyGoal,
   highlightShiftedStudy,
@@ -44,6 +46,8 @@ export function Settings({
 }: {
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  showTasks: boolean;
+  setShowTasks: (value: boolean) => void;
   dailyGoalWeek: number[];
   editDailyGoal: () => void;
   highlightShiftedStudy: boolean;
@@ -96,6 +100,15 @@ export function Settings({
           </section>
           <section aria-labelledby="appearance-title">
             <h3 id="appearance-title">Aparência</h3>
+            <label className="setting-row setting-option">
+              <span>
+                <strong>Mostrar aba Afazeres</strong>
+                <span className="muted" style={{ display: 'block' }}>
+                  Ao ocultar, a lista do dia aparece em Estudo.
+                </span>
+              </span>
+              <input type="checkbox" checked={showTasks} onChange={(e) => setShowTasks(e.target.checked)} />
+            </label>
             <div className="setting-row">
               <label htmlFor="theme">Tema</label>
               <select id="theme" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>

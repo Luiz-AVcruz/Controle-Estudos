@@ -8,6 +8,7 @@ import {
   dailyGoalStatus,
   defaultDailyGoal,
   dayStudy,
+  firstOccurrence,
   parseDayLabel,
   periodBuckets,
   periodRange,
@@ -436,4 +437,33 @@ test('subjects remain selectable when a period has no study', () => {
     completed: 0,
     daysStudied: 0,
   });
+});
+
+test('afazeres recorrentes respeitam os dias escolhidos, exceções e encerramento sem somar estudo', () => {
+  const data = {
+    ...empty,
+    tasks: [{ id: 1, day: '2026-12-14', title: 'Comprar pão', done: false }],
+    routines: [
+      {
+        id: 2,
+        title: 'Regar plantas',
+        start: '2026-12-12',
+        weekdays: [1, 3],
+        done: ['2026-12-14'],
+        skipped: ['2026-12-16'],
+        until: '2026-12-21',
+      },
+    ],
+  };
+  const first = firstOccurrence('2026-12-12', [1, 3]);
+  assert.equal(first, '2026-12-14');
+  const day = dayStudy(data, first, 0);
+  assert.deepEqual(
+    day.tasks.map((t) => t.done),
+    [false, true],
+  );
+  assert.equal(day.studyTime, 0);
+  assert.equal(dayStudy(data, '2026-12-21', 0).tasks[0].done, false);
+  const { plannedDays } = calendarActivity(data, { start: '2026-12-01', end: '2027-01-01' }, 0);
+  assert.deepEqual([...plannedDays], [first, '2026-12-21']);
 });

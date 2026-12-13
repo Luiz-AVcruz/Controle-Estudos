@@ -19,6 +19,15 @@ export type Data = {
   daily_goal_overrides?: { day: Day; minutes: number }[];
   exercises: Exercise[];
   planned: { day: Day; exercise: number }[];
+  routines?: {
+    id: number;
+    title: string;
+    start: Day;
+    until?: Day | null;
+    weekdays: number[];
+    done: Day[];
+    skipped: Day[];
+  }[];
   tasks: { id: number; day: Day; title: string; done: boolean }[];
   sessions: Session[];
   active: { session: number; attempt: number | null; started: number | null } | null;
@@ -225,12 +234,30 @@ export function dailyGoalLabel(target: number, studied: number, day: Day, today:
   }
 }
 
+function occurs(rule: NonNullable<Data['routines']>[number], day: Day) {
+  return (
+    day >= rule.start &&
+    (!rule.until || day <= rule.until) &&
+    rule.weekdays.includes(asUTC(day).getUTCDay() || 7) &&
+    !rule.skipped.includes(day)
+  );
+}
+
+export function tasksOn(data: Data, day: Day): (Data['tasks'][number] & { weekdays?: number[] })[] {
+  return [
+    ...data.tasks.filter((task) => task.day === day),
+    ...(data.routines ?? [])
+      .filter((rule) => occurs(rule, day))
+      .map(({ id, title, weekdays, done }) => ({ id, title, weekdays, day, done: done.includes(day) })),
+  ];
+}
+
 export function dayStudy(data: Data, day: Day, live: number) {
   const sessions = data.sessions.filter((session) => session.day === day);
   const goals = subjectGoals(data, day);
   const planned = new Set(data.planned.filter((entry) => entry.day === day).map((entry) => entry.exercise));
   const exercises = data.exercises.filter((exercise) => planned.has(exercise.id));
-  const tasks = data.tasks.filter((task) => task.day === day);
+  const tasks = tasksOn(data, day);
   const timeBySubject = new Map<number, number>();
   const timeByExercise = new Map<number, number>();
   for (const session of sessions) {
@@ -268,6 +295,11 @@ export function calendarActivity(data: Data, range: Range, live: number) {
   for (const entries of [data.goals.filter((goal) => goal.minutes > 0), data.planned, data.tasks]) {
     for (const { day } of entries) {
       if (contains(range, day)) plannedDays.add(day);
+    }
+  }
+  if (data.routines?.length) {
+    for (let day = range.start; day < range.end; day = shift(day, 1)) {
+      if (data.routines.some((rule) => occurs(rule, day))) plannedDays.add(day);
     }
   }
   return { plannedDays, timeByDay };
@@ -346,4 +378,9 @@ export function subjectStudy(data: Data, range: Range, subjectId: number, live: 
     })
     .sort((a, b) => b.seconds - a.seconds || a.title.localeCompare(b.title, 'pt-BR'));
   return { exercises, days: [...days.entries()].sort(([a], [b]) => b.localeCompare(a)) };
+}
+
+export function firstOccurrence(day: Day, weekdays: number[]) {
+  const weekday = asUTC(day).getUTCDay() || 7;
+  return shift(day, Math.min(...weekdays.map((value) => (value - weekday + 7) % 7)));
 }
