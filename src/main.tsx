@@ -30,10 +30,10 @@ import {
   startOfMonth,
   studyDayAction,
 } from './study';
-import type { Data, Day, Session, Subject } from './study';
+import type { Data, Day, Session, Subject, DailyTask, TaskTiming } from './study';
 import './style.css';
 import './themes.css';
-import { TaskWeek, TaskFields, repeatLabel } from './tasks';
+import { TaskWeek, TaskFields, TaskOptions, TaskCaption } from './tasks';
 
 const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url).href;
 
@@ -44,7 +44,8 @@ type Editor =
   | { kind: 'skip_routine' | 'end_routine'; day: Day; id: number; title: string }
   | { kind: 'task'; day: Day; fromReview?: string }
   | { kind: 'delete_task' | 'delete_exercise'; day: Day; id: number; title: string }
-  | { kind: 'rename_exercise' | 'rename_task' | 'move_exercise' | 'move_task'; id: number; day: Day; title: string }
+  | { kind: 'rename_task' | 'edit_routine'; task: DailyTask }
+  | { kind: 'rename_exercise' | 'move_exercise' | 'move_task'; id: number; day: Day; title: string }
   | { kind: 'confirm_study_day'; subject: number; day: Day }
   | { kind: 'start'; subject: number; day?: Day }
   | { kind: 'switch_subject'; subject: number }
@@ -57,13 +58,15 @@ type Action =
   | { type: 'daily_goal_override'; day: Day; minutes: number | null }
   | { type: 'goal_schedule'; subject?: number; month?: Day; weekdays: number[] | null }
   | { type: 'move_subject'; id: number; before: number | null }
-  | { type: 'add_routine'; title: string; start: Day; weekdays: number[] }
+  | { type: 'add_routine'; timing: TaskTiming; title: string; start: Day; weekdays: number[] }
   | { type: 'toggle_routine' | 'skip_routine' | 'end_routine'; day: Day; id: number }
-  | { type: 'task'; day: Day; title: string }
-  | { type: 'toggle_task' | 'delete_task'; id: number }
+  | { type: 'task'; timing: TaskTiming; carry: boolean; day: Day; title: string }
+  | { type: 'toggle_task'; day: Day; id: number }
+  | { type: 'delete_task'; id: number }
   | { type: 'exercise'; day: Day; subject: number; title: string }
   | { type: 'plan_exercise' | 'toggle_exercise' | 'unplan_exercise' | 'delete_exercise'; day: Day; id: number }
-  | { type: 'rename_exercise' | 'rename_task'; id: number; title: string }
+  | { type: 'rename_task' | 'edit_routine'; id: number; title: string; timing: TaskTiming; carry?: boolean }
+  | { type: 'rename_exercise'; id: number; title: string }
   | { type: 'move_exercise' | 'move_task'; id: number; day: Day; destination: Day }
   | { type: 'start'; subject: number; initial_seconds?: number; day?: Day }
   | { type: 'delete_session'; id: number }
@@ -388,6 +391,8 @@ function App() {
   async function saveEditor(form: HTMLFormElement) {
     if (!editor) return false;
     const title = get(form, 'title');
+    const timing = { time: get(form, 'time') || null, notify: get(form, 'notify') === 'on' };
+    const carry = get(form, 'carry') === '1';
     let action: Action;
     switch (editor.kind) {
       case 'confirm_study_day':
@@ -452,8 +457,8 @@ function App() {
           return false;
         }
         action = weekdays.length
-          ? { type: 'add_routine', title, start: taskDay, weekdays }
-          : { type: 'task', day: taskDay, title };
+          ? { type: 'add_routine', timing, title, start: taskDay, weekdays }
+          : { type: 'task', timing, carry, day: taskDay, title };
         break;
       }
       case 'skip_routine':
@@ -466,8 +471,17 @@ function App() {
       case 'delete_exercise':
         action = { type: 'delete_exercise', day: editor.day, id: editor.id };
         break;
-      case 'rename_exercise':
       case 'rename_task':
+      case 'edit_routine':
+        action = {
+          type: editor.kind,
+          id: editor.task.id,
+          title,
+          timing,
+          carry: editor.kind === 'rename_task' ? carry : undefined,
+        };
+        break;
+      case 'rename_exercise':
         action = { type: editor.kind, id: editor.id, title };
         break;
       case 'move_exercise':
@@ -554,22 +568,25 @@ function App() {
               <input
                 type="checkbox"
                 checked={task.done}
+                disabled={!!task.completed_on && task.completed_on > selected}
                 onChange={() =>
                   void act(
                     task.weekdays
                       ? { type: 'toggle_routine', day: selected, id: task.id }
-                      : { type: 'toggle_task', id: task.id },
+                      : { type: 'toggle_task', day: selected, id: task.id },
                   )
                 }
               />
               <span>
+                {task.timing?.time && <time className="task-hour">{task.timing.time}</time>}
                 <span className="item-title">{task.title}</span>
-                {task.weekdays && <small className="muted">{repeatLabel(task.weekdays)}</small>}
+                <TaskCaption task={task} day={selected} />
               </span>
             </label>
             {task.weekdays ? (
               <ItemActions
                 title={task.title}
+                rename={() => openEditor({ kind: 'edit_routine', task })}
                 skip={() => openEditor({ kind: 'skip_routine', day: selected, id: task.id, title: task.title })}
                 removeLabel="Encerrar repetição"
                 remove={() => openEditor({ kind: 'end_routine', day: selected, id: task.id, title: task.title })}
@@ -577,8 +594,8 @@ function App() {
             ) : (
               <ItemActions
                 title={task.title}
-                rename={() => openEditor({ kind: 'rename_task', id: task.id, day: selected, title: task.title })}
-                move={() => openEditor({ kind: 'move_task', id: task.id, day: selected, title: task.title })}
+                rename={() => openEditor({ kind: 'rename_task', task })}
+                move={() => openEditor({ kind: 'move_task', id: task.id, day: task.day, title: task.title })}
                 removeLabel="Excluir"
                 remove={() => openEditor({ kind: 'delete_task', id: task.id, day: selected, title: task.title })}
               />
@@ -1177,6 +1194,7 @@ function App() {
                     delete_task: 'Excluir afazer?',
                     rename_exercise: 'Editar exercício',
                     rename_task: 'Editar afazer',
+                    edit_routine: 'Editar repetição',
                     move_exercise: 'Mover exercício',
                     move_task: 'Mover afazer',
                     confirm_study_day:
@@ -1266,7 +1284,18 @@ function App() {
                 </p>
               ) : editor.kind === 'delete_task' || editor.kind === 'delete_exercise' ? (
                 <p>“{editor.title}” será excluído.</p>
-              ) : editor.kind === 'rename_exercise' || editor.kind === 'rename_task' ? (
+              ) : editor.kind === 'rename_task' || editor.kind === 'edit_routine' ? (
+                <>
+                  <label>
+                    Nome
+                    <input name="title" maxLength={160} defaultValue={editor.task.title} required />
+                  </label>
+                  {editor.kind === 'edit_routine' && (
+                    <p className="muted">As mudanças valem para todas as ocorrências.</p>
+                  )}
+                  <TaskOptions once={editor.kind === 'rename_task'} task={editor.task} />
+                </>
+              ) : editor.kind === 'rename_exercise' ? (
                 <>
                   <label>
                     Nome

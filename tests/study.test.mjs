@@ -20,6 +20,7 @@ import {
   studyDateNote,
   studyReport,
   subjectStudy,
+  tasksOn,
 } from '../src/study.ts';
 
 const empty = { subjects: [], goals: [], exercises: [], planned: [], tasks: [], sessions: [], active: null };
@@ -466,4 +467,22 @@ test('afazeres recorrentes respeitam os dias escolhidos, exceções e encerramen
   assert.equal(dayStudy(data, '2026-12-21', 0).tasks[0].done, false);
   const { plannedDays } = calendarActivity(data, { start: '2026-12-01', end: '2027-01-01' }, 0);
   assert.deepEqual([...plannedDays], [first, '2026-12-21']);
+});
+
+test('pontual fica no dia original ou acompanha os dias até a conclusão', () => {
+  const day = '2026-12-11',
+    today = '2026-12-13';
+  const once = { id: 1, title: 'Comprar leite', day, done: false };
+  const carry = { ...once, id: 2, carry: true, timing: { time: '08:00', notify: true } };
+  const data = { ...empty, tasks: [once, carry] };
+  assert.deepEqual(
+    tasksOn(data, day, today).map((t) => t.id),
+    [2, 1],
+  );
+  assert.deepEqual(tasksOn(data, today, today), [carry]);
+  assert.deepEqual(tasksOn(data, '2026-12-14', today), []);
+  const closed = { ...empty, tasks: [once, { ...carry, done: true, completed_on: '2026-12-12' }] };
+  assert.equal(tasksOn(closed, day, today)[0].done, false);
+  assert.equal(tasksOn(closed, '2026-12-12', today)[0].done, true);
+  assert.deepEqual(tasksOn(closed, today, today), []);
 });

@@ -12,6 +12,17 @@ export type Session = {
   other: number;
   note?: string;
 };
+export type TaskTiming = { time: string | null; notify: boolean };
+export type DailyTask = {
+  id: number;
+  day: Day;
+  title: string;
+  done: boolean;
+  timing?: TaskTiming;
+  carry?: boolean;
+  completed_on?: Day | null;
+  weekdays?: number[];
+};
 export type Data = {
   subjects: Subject[];
   goals: { day: Day; subject: number; minutes: number }[];
@@ -20,6 +31,7 @@ export type Data = {
   exercises: Exercise[];
   planned: { day: Day; exercise: number }[];
   routines?: {
+    timing?: TaskTiming;
     id: number;
     title: string;
     start: Day;
@@ -28,7 +40,7 @@ export type Data = {
     done: Day[];
     skipped: Day[];
   }[];
-  tasks: { id: number; day: Day; title: string; done: boolean }[];
+  tasks: DailyTask[];
   sessions: Session[];
   active: { session: number; attempt: number | null; started: number | null } | null;
 };
@@ -243,13 +255,18 @@ function occurs(rule: NonNullable<Data['routines']>[number], day: Day) {
   );
 }
 
-export function tasksOn(data: Data, day: Day): (Data['tasks'][number] & { weekdays?: number[] })[] {
-  return [
-    ...data.tasks.filter((task) => task.day === day),
-    ...(data.routines ?? [])
-      .filter((rule) => occurs(rule, day))
-      .map(({ id, title, weekdays, done }) => ({ id, title, weekdays, day, done: done.includes(day) })),
-  ];
+function carriedTo(task: DailyTask, day: Day, today: Day) {
+  return task.carry && task.day < day && day <= (task.completed_on ?? today);
+}
+
+export function tasksOn(data: Data, day: Day, today = localToday()): DailyTask[] {
+  const singles = data.tasks
+    .filter((task) => task.day === day || carriedTo(task, day, today))
+    .map((task) => (task.completed_on && day < task.completed_on ? { ...task, done: false } : task));
+  const repeated = (data.routines ?? [])
+    .filter((rule) => occurs(rule, day))
+    .map(({ id, title, weekdays, done, timing }) => ({ id, title, weekdays, day, timing, done: done.includes(day) }));
+  return [...singles, ...repeated].sort((a, b) => (a.timing?.time ?? '24:00').localeCompare(b.timing?.time ?? '24:00'));
 }
 
 export function dayStudy(data: Data, day: Day, live: number) {
@@ -297,9 +314,11 @@ export function calendarActivity(data: Data, range: Range, live: number) {
       if (contains(range, day)) plannedDays.add(day);
     }
   }
-  if (data.routines?.length) {
+  if (data.routines?.length || data.tasks.some((task) => task.carry)) {
+    const today = localToday();
     for (let day = range.start; day < range.end; day = shift(day, 1)) {
-      if (data.routines.some((rule) => occurs(rule, day))) plannedDays.add(day);
+      if (data.routines?.some((rule) => occurs(rule, day)) || data.tasks.some((task) => carriedTo(task, day, today)))
+        plannedDays.add(day);
     }
   }
   return { plannedDays, timeByDay };

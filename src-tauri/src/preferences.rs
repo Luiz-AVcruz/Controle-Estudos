@@ -25,6 +25,7 @@ struct Saved {
     #[serde(flatten)]
     preferences: Preferences,
     delivered: BTreeMap<u64, NaiveDate>,
+    delivered_tasks: BTreeMap<String, NaiveDate>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -313,7 +314,7 @@ pub(crate) fn schedule(app: AppHandle) {
 
 fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
     let state = app.state::<PreferencesState>();
-    send_due(&state, now, |reminder| {
+    let reminder_result = send_due(&state, now, |reminder| {
         match reminder.kind {
             ReminderKind::Study => {
                 notify("Hora de estudar", "Abra o Horas para começar uma sessão.")
@@ -332,10 +333,7 @@ fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
                     .iter()
                     .map(|(name, seconds)| {
                         // A especificação de notificações permite markup no corpo.
-                        let name = name
-                            .replace('&', "&amp;")
-                            .replace('<', "&lt;")
-                            .replace('>', "&gt;");
+                        let name = escape_markup(name);
                         format!("{name} · faltam {} min", seconds.div_ceil(60))
                     })
                     .collect::<Vec<_>>()
@@ -343,7 +341,63 @@ fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
                 notify("Metas pendentes", &body)
             }
         }
-    })
+    });
+    let app_state = app.state::<App>();
+    let tasks = {
+        let store = app_state.0.lock().map_err(|_| "Estado indisponível.")?;
+        store.data.due_tasks(now)
+    };
+    let task_result = send_due_tasks(&state, now, tasks, |title| {
+        let title = escape_markup(&title);
+        notify("Afazer pendente", &title)
+    });
+    reminder_result.and(task_result)
+}
+
+fn escape_markup(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn send_due_tasks(
+    state: &PreferencesState,
+    now: DateTime<Local>,
+    tasks: Vec<(u64, String)>,
+    mut send: impl FnMut(String) -> Result<()>,
+) -> Result<()> {
+    let day = now.date_naive();
+    let time = now.format("%H:%M").to_string();
+    let pending = {
+        let file = state.0.lock().map_err(|_| "Configurações indisponíveis.")?;
+        tasks
+            .into_iter()
+            .filter(|(id, _)| {
+                let key = format!("{id}:{time}");
+                file.saved
+                    .delivered_tasks
+                    .get(&key)
+                    .is_none_or(|last| *last < day)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut failure = None;
+    for (id, title) in pending {
+        if let Err(error) = send(title) {
+            failure = Some(error);
+            continue;
+        }
+        let mut file = state.0.lock().map_err(|_| "Configurações indisponíveis.")?;
+        file.saved.delivered_tasks.retain(|_, date| *date >= day);
+        file.saved
+            .delivered_tasks
+            .insert(format!("{id}:{time}"), day);
+        if let Err(error) = write(&file.path, &file.saved) {
+            failure = Some(error);
+        }
+    }
+    failure.map_or(Ok(()), Err)
 }
 
 fn send_due(
@@ -455,6 +509,62 @@ mod tests {
         })
         .unwrap();
         assert!(due(&PreferencesState::read(&path).unwrap(), day).is_empty());
+    }
+
+    #[test]
+    fn task_notifications_retry_only_failures_and_track_schedule_per_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferencias.json");
+        write(&path, &Saved::default()).unwrap();
+        let state = PreferencesState::open(path.clone());
+        let day = Local
+            .with_ymd_and_hms(2026, 12, 7, 18, 30, 0)
+            .single()
+            .unwrap();
+        let tasks = vec![
+            (1, "Ler capítulo".to_owned()),
+            (2, "Tarefa <importante>".to_owned()),
+        ];
+        let mut received = Vec::new();
+        assert!(send_due_tasks(&state, day, tasks.clone(), |title| {
+            received.push(title.clone());
+            if title.starts_with("Ler") {
+                Ok(())
+            } else {
+                Err("Serviço indisponível.".into())
+            }
+        })
+        .is_err());
+        assert_eq!(received, ["Ler capítulo", "Tarefa <importante>"]);
+        let mut retried = Vec::new();
+        send_due_tasks(&state, day, tasks.clone(), |title| {
+            retried.push(title);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(retried, ["Tarefa <importante>"]);
+        let mut duplicate = Vec::new();
+        send_due_tasks(&state, day, tasks.clone(), |title| {
+            duplicate.push(title);
+            Ok(())
+        })
+        .unwrap();
+        assert!(duplicate.is_empty());
+        let next_day = day + chrono::Duration::days(1);
+        let mut next = Vec::new();
+        send_due_tasks(&state, next_day, tasks, |title| {
+            next.push(title);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(next.len(), 2);
+        let saved = PreferencesState::read(&path).unwrap();
+        assert_eq!(saved.delivered_tasks.len(), 2);
+    }
+
+    #[test]
+    fn task_notification_titles_escape_markup() {
+        assert_eq!(escape_markup("A & B <C>"), "A &amp; B &lt;C&gt;");
     }
 
     #[test]

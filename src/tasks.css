@@ -99,3 +99,31 @@
     padding-inline: 0;
   }
 }
+.task-hour {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--green);
+  margin-right: 0.65rem;
+}
+.goal-scope-options.task-carry {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.task-timing {
+  display: flex;
+  gap: 0.6rem 1rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.task-timing > label:first-child {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+.editor-form .task-alert {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 36px;
+}
+.task-alert:has(input:disabled) {
+  color: var(--muted);
+}
