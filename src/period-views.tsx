@@ -151,13 +151,7 @@ export function Calendar({
   const hasKey = studies || tasks || (showFinance && !warning);
   const activity = studies ? calendarActivity(data, range, live) : null;
   const primary =
-    tasks && !studies
-      ? tasksTab
-        ? 'tasks'
-        : 'plan'
-      : studies && !tasks && destination === 'tasks'
-        ? 'plan'
-        : destination;
+    tasks && !studies ? (tasksTab ? 'tasks' : 'plan') : studies && destination === 'tasks' ? 'plan' : destination;
   const reviewed = new Set(reviewDays);
 
   useLayoutEffect(() => {
@@ -506,8 +500,8 @@ function CalendarPreview({
                 : 'Abrir em Estudo'}
           </button>
           {studies && showTasks && tasksTab && (
-            <button type="button" onClick={() => open(primary === 'tasks' ? 'plan' : 'tasks')}>
-              {primary === 'tasks' ? 'Abrir em Estudo' : 'Abrir em Afazeres'}
+            <button type="button" onClick={() => open('tasks')}>
+              Abrir em Afazeres
             </button>
           )}
           {studies && (
