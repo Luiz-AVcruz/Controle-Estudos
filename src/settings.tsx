@@ -1,3 +1,4 @@
+import { FinanceSettings } from './finance';
 import { Preferences } from './preferences';
 import { duration } from './study';
 import './preferences.css';
@@ -120,6 +121,7 @@ export function Settings({
               </select>
             </div>
           </section>
+          <FinanceSettings />
           <section aria-labelledby="data-title">
             <h3 id="data-title">Dados</h3>
             <div className="setting-row">

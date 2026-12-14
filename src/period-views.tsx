@@ -1,3 +1,4 @@
+import { useAppointments, appointmentLabel, appointmentStatus, type Appointment } from './finance';
 import { GoalCheckbox, taskCompletion } from './tasks';
 import type { TaskToggle } from './task-form';
 import { readPreference } from './settings';
@@ -126,15 +127,17 @@ export function Calendar({
   openReview: (day: Day, opener: HTMLButtonElement) => void;
 }) {
   const [studies, setStudies] = useState(() => readPreference('horas.calendar-studies') !== 'false');
+  const [finance, setFinance] = useState(() => readPreference('horas.calendar-finance') !== 'false');
   const [tasks, setTasks] = useState(() => readPreference('horas.calendar-tasks') === 'true');
   useEffect(() => {
     try {
       localStorage.setItem('horas.calendar-studies', String(studies));
+      localStorage.setItem('horas.calendar-finance', String(finance));
       localStorage.setItem('horas.calendar-tasks', String(tasks));
     } catch {
       /* Os filtros continuam disponíveis neste calendário. */
     }
-  }, [studies, tasks]);
+  }, [studies, tasks, finance]);
   const [month, setMonth] = useState(() => startOfMonth(selected));
   const [focused, setFocused] = useState(selected);
   const [previewDay, setPreviewDay] = useState(selected);
@@ -143,6 +146,9 @@ export function Calendar({
   const moveFocus = useRef(false);
   const weeks = calendarWeeks(month);
   const range = { start: weeks[0][0], end: shift(weeks[weeks.length - 1][6], 1) };
+  const { available, items, warning } = useAppointments(range.start, range.end, finance);
+  const showFinance = available && finance;
+  const hasKey = studies || tasks || (showFinance && !warning);
   const activity = studies ? calendarActivity(data, range, live) : null;
   const primary =
     tasks && !studies
@@ -236,16 +242,27 @@ export function Calendar({
             <input type="checkbox" role="switch" checked={tasks} onChange={(e) => setTasks(e.target.checked)} />
             Afazeres
           </label>
+          {available && (
+            <label className="timer-switch">
+              <input type="checkbox" role="switch" checked={finance} onChange={(e) => setFinance(e.target.checked)} />
+              Serviços
+            </label>
+          )}
         </div>
         <PeriodNavigation date={month} period="month" today={today} onChange={showDate} />
       </header>
       <section className="period-view" aria-labelledby="calendar-title">
+        {warning && (
+          <p role="alert" className="preference-error">
+            Finanças · {warning}
+          </p>
+        )}
         <table
           className="calendar-grid"
           data-combined={(studies && tasks) || undefined}
           role="grid"
           aria-labelledby="calendar-title"
-          aria-describedby={studies || tasks ? 'calendar-key' : undefined}
+          aria-describedby={hasKey ? 'calendar-key' : undefined}
           ref={grid}
         >
           <thead>
@@ -261,6 +278,7 @@ export function Calendar({
             {weeks.map((week) => (
               <tr key={week[0]}>
                 {week.map((day, column) => {
+                  const appointments = items?.filter((item) => item.day === day) ?? [];
                   const counts = tasks ? calendarTasks(data, day, today, live) : null;
                   const seconds = activity?.timeByDay.get(day) ?? 0;
                   const targetSeconds = studies ? dailyGoal(data, day) * 60 : 0;
@@ -286,6 +304,7 @@ export function Calendar({
                     planned ? 'Estudo planejado' : '',
                     counts?.total ? counts.done + ' de ' + counts.total + ' afazeres concluídos' : '',
                     hasReview ? 'Revisão do dia salva' : '',
+                    ...appointments.map((item) => appointmentLabel(item) + ', ' + appointmentStatus(item)),
                   ]
                     .filter(Boolean)
                     .join('. ');
@@ -319,6 +338,15 @@ export function Calendar({
                             {hasReview && <span className="review-mark" />}
                           </span>
                         )}
+                        {appointments.length > 0 && (
+                          <span className="calendar-appointments" aria-hidden="true">
+                            {appointments.some((item) => !item.done) && <i className="appointment-mark" />}
+                            {appointments.some((item) => item.done) && <i className="appointment-mark done" />}
+                            <span>
+                              {appointments.length === 1 ? appointments[0].name : appointments.length + ' itens'}
+                            </span>
+                          </span>
+                        )}
                         <span className="calendar-values">
                           {seconds > 0 && (
                             <span className="calendar-duration" aria-hidden="true">
@@ -339,7 +367,7 @@ export function Calendar({
             ))}
           </tbody>
         </table>
-        {(studies || tasks) && (
+        {hasKey && (
           <p className="calendar-key" id="calendar-key">
             {studies && (
               <>
@@ -366,6 +394,18 @@ export function Calendar({
               </>
             )}
             {tasks && <span>Afazeres · concluídos / total</span>}
+            {showFinance && !warning && (
+              <>
+                <span>
+                  <i className="appointment-mark" aria-hidden="true" />
+                  Serviço previsto
+                </span>
+                <span>
+                  <i className="appointment-mark done" aria-hidden="true" />
+                  Realizado
+                </span>
+              </>
+            )}
           </p>
         )}
         <form className="calendar-jump" onSubmit={jumpToDate}>
@@ -386,6 +426,7 @@ export function Calendar({
       </section>
       <div className="calendar-side">
         <CalendarPreview
+          appointments={items?.filter((item) => item.day === previewDay)}
           act={act}
           data={data}
           day={previewDay}
@@ -406,6 +447,7 @@ export function Calendar({
 }
 
 function CalendarPreview({
+  appointments,
   data,
   day,
   today,
@@ -420,6 +462,7 @@ function CalendarPreview({
   hasReview,
   openReview,
 }: {
+  appointments?: Appointment[];
   data: Data;
   day: Day;
   today: Day;
@@ -448,31 +491,57 @@ function CalendarPreview({
   return (
     <section className="calendar-preview" aria-labelledby="preview-date">
       <header className="preview-header">
-        <p>{studies || showTasks ? 'Resumo do dia' : 'Data selecionada'}</p>
+        <p>{studies || showTasks || appointments ? 'Resumo do dia' : 'Data selecionada'}</p>
         <h3 id="preview-date" aria-live="polite">
           <time dateTime={day}>{fullDayLabel(day)}</time>
         </h3>
       </header>
-      <div className="preview-actions">
-        <button type="button" className="primary" onClick={() => open(primary)}>
-          {primary === 'tasks' ? 'Abrir em Afazeres' : primary === 'history' ? 'Abrir no Histórico' : 'Abrir em Estudo'}
-        </button>
-        {studies && showTasks && tasksTab && (
-          <button type="button" onClick={() => open(primary === 'tasks' ? 'plan' : 'tasks')}>
-            {primary === 'tasks' ? 'Abrir em Estudo' : 'Abrir em Afazeres'}
+      {(!appointments || studies || showTasks) && (
+        <div className="preview-actions">
+          <button type="button" className="primary" onClick={() => open(primary)}>
+            {primary === 'tasks'
+              ? 'Abrir em Afazeres'
+              : primary === 'history'
+                ? 'Abrir no Histórico'
+                : 'Abrir em Estudo'}
           </button>
-        )}
-        {studies && (
-          <button
-            type="button"
-            className="review-trigger text-action"
-            data-reviewed={hasReview || undefined}
-            onClick={(event) => openReview(event.currentTarget)}
-          >
-            {hasReview ? 'Ver revisão' : 'Revisar dia'}
-          </button>
-        )}
-      </div>
+          {studies && showTasks && tasksTab && (
+            <button type="button" onClick={() => open(primary === 'tasks' ? 'plan' : 'tasks')}>
+              {primary === 'tasks' ? 'Abrir em Estudo' : 'Abrir em Afazeres'}
+            </button>
+          )}
+          {studies && (
+            <button
+              type="button"
+              className="review-trigger text-action"
+              data-reviewed={hasReview || undefined}
+              onClick={(event) => openReview(event.currentTarget)}
+            >
+              {hasReview ? 'Ver revisão' : 'Revisar dia'}
+            </button>
+          )}
+        </div>
+      )}
+      {appointments && (
+        <div className="preview-services">
+          <p className="preview-task-total">Aulas e serviços</p>
+          {appointments.length === 0 ? (
+            <small className="muted">Nenhum serviço nesta data.</small>
+          ) : (
+            <ul className="preview-items" role="list">
+              {appointments.map((item, index) => (
+                <li key={index}>
+                  <span>{appointmentLabel(item)}</span>
+                  <small>
+                    <i className={'appointment-mark' + (item.done ? ' done' : '')} aria-hidden="true" />
+                    {appointmentStatus(item)}
+                  </small>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {studies && (
         <>
           <dl className="preview-totals">

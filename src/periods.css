@@ -691,3 +691,35 @@
     font-size: 0.87rem;
   }
 }
+.calendar-appointments,
+.preview-services .preview-items small {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--green-hover);
+  font-size: 0.82rem;
+}
+.calendar-appointments {
+  max-width: 100%;
+}
+.calendar-appointments span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.appointment-mark {
+  display: inline-block;
+  flex: none;
+  width: 0.65rem;
+  height: 0.65rem;
+  border: 1.5px solid var(--green);
+  border-radius: 50%;
+}
+.appointment-mark.done {
+  background: var(--green);
+}
+@container journal (max-width: 35rem) {
+  .calendar-appointments span {
+    display: none;
+  }
+}

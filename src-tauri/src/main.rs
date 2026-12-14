@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod finance;
 mod preferences;
 mod review_commands;
 mod schedule;
@@ -322,6 +323,11 @@ fn main() {
             review_commands::load_review_audio,
             review_commands::save_review,
             review_commands::export_review,
+            finance::finance_link,
+            finance::choose_finance,
+            finance::update_finance,
+            finance::finance_services,
+            finance::finance_events,
             preferences::preferences,
             preferences::save_preferences,
             preferences::test_notification

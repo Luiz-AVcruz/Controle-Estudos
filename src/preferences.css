@@ -197,3 +197,21 @@
   width: 100%;
   min-height: 44px;
 }
+.finance-info {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.finance-services {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.finance-services legend {
+  font-weight: 600;
+  padding: 0;
+}
+.finance-services label {
+  min-height: 2.1rem;
+  overflow-wrap: anywhere;
+}
