@@ -967,13 +967,40 @@ summary:hover {
   border-top: 1px solid var(--rule);
 }
 .settings-sections {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  grid-template-columns: clamp(12rem, 22%, 15rem) minmax(0, 1fr);
   align-items: start;
 }
+.settings-menu {
+  display: grid;
+  gap: 0.25rem;
+}
+.settings-menu button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 2.65rem;
+  padding: 0.5rem 0.85rem;
+  background: transparent;
+  border-color: transparent;
+  text-align: left;
+}
+.settings-menu button:hover {
+  background: var(--calendar-hover);
+}
+.settings-menu button[aria-pressed='true'] {
+  color: var(--green);
+  background: var(--calendar-selected);
+  font-weight: 600;
+}
+.settings-menu span {
+  color: var(--green);
+  font-size: 0.7rem;
+}
+.settings-details.surface {
+  padding: clamp(1rem, 2vw, 1.5rem);
+}
 .settings-details > section + section {
-  margin-top: 0.8rem;
-  padding-top: 0.8rem;
-  border-top: 1px solid var(--rule);
+  margin-top: 1.5rem;
 }
 .setting-row {
   display: flex;
@@ -1014,6 +1041,12 @@ summary:hover {
 }
 
 @media (max-width: 740px) {
+  .settings-menu {
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  }
+  .settings-menu button {
+    padding-inline: 0.45rem;
+  }
   .study-desk,
   .settings-sections {
     grid-template-columns: minmax(0, 1fr);

@@ -1,7 +1,19 @@
+import { useState } from 'react';
 import { FinanceSettings } from './finance';
-import { Preferences } from './preferences';
+import { Preferences, usePreferences } from './preferences';
 import { duration } from './study';
 import './preferences.css';
+
+const sections = {
+  general: 'Geral',
+  reminders: 'Lembretes',
+  alarm: 'Despertador',
+  startup: 'Inicialização',
+  finance: 'Finanças',
+  data: 'Dados e backup',
+};
+
+type Section = keyof typeof sections;
 
 const themes = {
   light: 'Claro',
@@ -63,6 +75,8 @@ export function Settings({
   backup: () => void;
   restore: () => void;
 }) {
+  const [section, setSection] = useState<Section>('general');
+  const preferences = usePreferences();
   const goalDays = dailyGoalWeek.filter((minutes) => minutes > 0).length;
   const generalGoal = !goalDays
     ? 'Sem meta geral definida'
@@ -78,109 +92,138 @@ export function Settings({
         </h2>
       </header>
       <div className="settings-sections">
-        <div className="surface settings-details">
-          <section aria-labelledby="study-preferences-title">
-            <h3 id="study-preferences-title">Estudo</h3>
-            <div className="setting-row">
-              <div>
-                <strong>Meta geral padrão</strong>
-                <p className="muted">{generalGoal}</p>
-              </div>
-              <button type="button" className="text-action" onClick={editDailyGoal}>
-                Editar meta padrão
+        <div className="settings-menu" role="group" aria-label="Seções das configurações">
+          {(Object.keys(sections) as Section[]).map((key) => {
+            const pending = (key === 'reminders' || key === 'alarm' || key === 'startup') && preferences.changed(key);
+            return (
+              <button key={key} type="button" aria-pressed={section === key} onClick={() => setSection(key)}>
+                {sections[key]}
+                {pending && (
+                  <span aria-label="Alterações não salvas" role="img" title="Alterações não salvas">
+                    ●
+                  </span>
+                )}
               </button>
-            </div>
-            <label className="setting-row setting-option">
-              <strong>Destacar sessões adiantadas ou compensadas</strong>
-              <input
-                type="checkbox"
-                checked={highlightShiftedStudy}
-                onChange={(event) => setHighlightShiftedStudy(event.target.checked)}
-              />
-            </label>
-          </section>
-          <section aria-labelledby="appearance-title">
-            <h3 id="appearance-title">Aparência</h3>
-            <label className="setting-row setting-option">
-              <span>
-                <strong>Mostrar aba Afazeres</strong>
-                <span className="muted" style={{ display: 'block' }}>
-                  Ao ocultar, a lista do dia aparece em Estudo.
-                </span>
-              </span>
-              <input type="checkbox" checked={showTasks} onChange={(e) => setShowTasks(e.target.checked)} />
-            </label>
-            <div className="setting-row">
-              <label htmlFor="theme">Tema</label>
-              <select id="theme" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
-                {Object.entries(themes).map(([value, label]) => (
-                  <option value={value} key={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </section>
-          <FinanceSettings />
-          <section aria-labelledby="data-title">
-            <h3 id="data-title">Dados</h3>
-            <div className="setting-row">
-              <div>
-                <strong>Backup do estudo</strong>
-                <p className="muted">
-                  Inclui sessões, revisões e áudios. Arquivos salvos em <code>~/Misc/Backups/Horas/</code>.
-                </p>
-              </div>
-              <button type="button" onClick={backup}>
-                Criar backup
-              </button>
-            </div>
-            <div className="setting-row">
-              <div>
-                <strong>Restaurar dados</strong>
-                <p className="muted">
-                  {running
-                    ? 'Pause a sessão antes de restaurar.'
-                    : 'O Horas guarda uma cópia dos dados atuais antes de restaurar.'}
-                </p>
-              </div>
-              <button type="button" onClick={restore} disabled={running}>
-                Restaurar backup
-              </button>
-            </div>
-          </section>
-          <section aria-labelledby="advanced-title">
-            <h3 id="advanced-title">Avançado</h3>
-            <label className="setting-row setting-option">
-              <strong>Modo de depuração</strong>
-              <input type="checkbox" checked={debug} onChange={(e) => setDebug(e.target.checked)} />
-            </label>
-            {debug && (
-              <div className="diagnostics">
-                <h4>Diagnóstico dos dados carregados</h4>
-                <dl>
-                  <div>
-                    <dt>Cronômetro</dt>
-                    <dd>{timerState}</dd>
-                  </div>
-                  <div>
-                    <dt>Matérias</dt>
-                    <dd>{subjects}</dd>
-                  </div>
-                  <div>
-                    <dt>Sessões</dt>
-                    <dd>{sessions}</dd>
-                  </div>
-                  <div>
-                    <dt>Exercícios</dt>
-                    <dd>{exercises}</dd>
-                  </div>
-                </dl>
-              </div>
-            )}
-          </section>
+            );
+          })}
         </div>
-        <Preferences />
+        <div className="surface settings-details">
+          {section === 'general' && (
+            <>
+              <section aria-labelledby="appearance-title">
+                <h3 id="appearance-title">Aparência</h3>
+                <label className="setting-row setting-option">
+                  <span>
+                    <strong>Mostrar aba Afazeres</strong>
+                    <span className="muted" style={{ display: 'block' }}>
+                      Ao ocultar, a lista do dia aparece em Estudo.
+                    </span>
+                  </span>
+                  <input type="checkbox" checked={showTasks} onChange={(e) => setShowTasks(e.target.checked)} />
+                </label>
+                <div className="setting-row">
+                  <label htmlFor="theme">
+                    <strong>Tema</strong>
+                  </label>
+                  <select id="theme" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+                    {Object.entries(themes).map(([value, label]) => (
+                      <option value={value} key={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </section>
+              <section aria-labelledby="study-preferences-title">
+                <h3 id="study-preferences-title">Estudo</h3>
+                <div className="setting-row">
+                  <div>
+                    <strong>Meta geral padrão</strong>
+                    <p className="muted">{generalGoal}</p>
+                  </div>
+                  <button type="button" className="text-action" onClick={editDailyGoal}>
+                    Editar meta padrão
+                  </button>
+                </div>
+                <label className="setting-row setting-option">
+                  <strong>Destacar sessões adiantadas ou compensadas</strong>
+                  <input
+                    type="checkbox"
+                    checked={highlightShiftedStudy}
+                    onChange={(event) => setHighlightShiftedStudy(event.target.checked)}
+                  />
+                </label>
+              </section>
+            </>
+          )}
+          <div hidden={section !== 'finance'}>
+            <FinanceSettings />
+          </div>
+          {(section === 'reminders' || section === 'alarm' || section === 'startup') && (
+            <Preferences section={section} preferences={preferences} />
+          )}
+          {section === 'data' && (
+            <>
+              <section aria-labelledby="data-title">
+                <h3 id="data-title">Dados e backup</h3>
+                <div className="setting-row">
+                  <div>
+                    <strong>Backup do estudo</strong>
+                    <p className="muted">
+                      Inclui sessões, revisões e áudios. Arquivos salvos em <code>~/Misc/Backups/Horas/</code>.
+                    </p>
+                  </div>
+                  <button type="button" onClick={backup}>
+                    Criar backup
+                  </button>
+                </div>
+                <div className="setting-row">
+                  <div>
+                    <strong>Restaurar dados</strong>
+                    <p className="muted">
+                      {running
+                        ? 'Pause a sessão antes de restaurar.'
+                        : 'O Horas guarda uma cópia dos dados atuais antes de restaurar.'}
+                    </p>
+                  </div>
+                  <button type="button" onClick={restore} disabled={running}>
+                    Restaurar backup
+                  </button>
+                </div>
+              </section>
+              <section aria-labelledby="advanced-title">
+                <h3 id="advanced-title">Avançado</h3>
+                <label className="setting-row setting-option">
+                  <strong>Modo de depuração</strong>
+                  <input type="checkbox" checked={debug} onChange={(e) => setDebug(e.target.checked)} />
+                </label>
+                {debug && (
+                  <div className="diagnostics">
+                    <h4>Diagnóstico dos dados carregados</h4>
+                    <dl>
+                      <div>
+                        <dt>Cronômetro</dt>
+                        <dd>{timerState}</dd>
+                      </div>
+                      <div>
+                        <dt>Matérias</dt>
+                        <dd>{subjects}</dd>
+                      </div>
+                      <div>
+                        <dt>Sessões</dt>
+                        <dd>{sessions}</dd>
+                      </div>
+                      <div>
+                        <dt>Exercícios</dt>
+                        <dd>{exercises}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
       </div>
     </section>
   );

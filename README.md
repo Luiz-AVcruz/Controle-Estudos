@@ -29,7 +29,7 @@ Para compilar o app e gerar um pacote `.deb`, rode `npm run tauri -- build`. O e
 
 ## Dados locais
 
-O app funciona offline e guarda os registros em SQLite, normalmente em `~/.local/share/dev.luizavcruz.horas/`. Em **Configurações → Dados**, você pode criar um backup em `~/Misc/Backups/Horas/` ou restaurar um arquivo. Pause a sessão antes de restaurar.
+O app funciona offline e guarda os registros em SQLite, normalmente em `~/.local/share/dev.luizavcruz.horas/`. Em **Configurações → Dados e backup**, você pode criar um backup em `~/Misc/Backups/Horas/` ou restaurar um arquivo. Pause a sessão antes de restaurar.
 
 ## Desenvolvimento
 

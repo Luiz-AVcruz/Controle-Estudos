@@ -54,6 +54,20 @@
 }
 .reminder-topline {
   clear: both;
+  justify-content: start;
+}
+.reminder-topline button {
+  margin-inline-start: auto;
+}
+.reminder-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.4rem;
+  align-items: end;
+}
+.reminder-time label {
+  color: var(--muted);
+  font-size: 0.88rem;
 }
 .reminder-enabled,
 .startup-toggle {
@@ -135,9 +149,7 @@
 }
 .startup-options {
   display: grid;
-  gap: 0.55rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--rule);
+  gap: 1rem;
 }
 .startup-toggle span {
   display: grid;
@@ -169,12 +181,12 @@
 }
 
 @media (max-width: 520px) {
-  .preferences-actions {
-    align-items: stretch;
-    flex-direction: column;
+  .preferences-actions button {
+    width: 100%;
   }
 }
-.alarm-duration {
+.preferences .alarm-duration {
+  justify-content: space-between;
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 1rem;
