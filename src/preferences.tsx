@@ -6,10 +6,12 @@ type Reminder = {
   time: string;
   weekdays: number[];
   enabled: boolean;
+  urgent: boolean;
 };
 
 type PreferencesState = {
   reminders: Reminder[];
+  alarm_seconds: number;
   autostart: boolean;
   tray: boolean;
   startup: 'window' | 'tray';
@@ -79,13 +81,13 @@ export function Preferences() {
     }
   }
 
-  async function testNotification() {
+  async function testNotification(alarmSeconds?: number) {
     setTesting(true);
     setError('');
     setMessage('');
     try {
-      await window.__TAURI__!.core.invoke<void>('test_notification');
-      setMessage('Notificação de teste enviada.');
+      await window.__TAURI__!.core.invoke<void>('test_notification', { alarmSeconds });
+      if (alarmSeconds === undefined) setMessage('Notificação de teste enviada.');
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -104,6 +106,7 @@ export function Preferences() {
           time: kind === 'study' ? '09:00' : '20:00',
           weekdays: [1, 2, 3, 4, 5],
           enabled: false,
+          urgent: false,
         },
       ],
     }));
@@ -118,13 +121,13 @@ export function Preferences() {
         <button
           type="button"
           className="text-action"
-          onClick={testNotification}
+          onClick={() => void testNotification()}
           disabled={loading || testing || saving}
         >
           {testing ? 'Enviando…' : 'Testar notificação'}
         </button>
       </div>
-      <p className="muted">Os avisos aparecem enquanto o Horas estiver aberto ou na bandeja.</p>
+      <p className="muted">No Linux, os avisos funcionam com o Horas aberto ou na bandeja.</p>
 
       {loading ? (
         <p role="status" className="muted">
@@ -175,6 +178,21 @@ export function Preferences() {
                           }
                         />
                         <span>{reminder.enabled ? 'Ativado' : 'Desativado'}</span>
+                      </label>
+                      <label className="reminder-enabled">
+                        <input
+                          type="checkbox"
+                          checked={reminder.urgent}
+                          onChange={(event) =>
+                            update((current) => ({
+                              ...current,
+                              reminders: current.reminders.map((item) =>
+                                item.id === reminder.id ? { ...item, urgent: event.target.checked } : item,
+                              ),
+                            }))
+                          }
+                        />
+                        Despertador
                       </label>
                       <button
                         type="button"
@@ -249,6 +267,36 @@ export function Preferences() {
               )}
             </div>
 
+            <div className="startup-options">
+              <div className="preferences-heading">
+                <h4>Despertador</h4>
+                <button
+                  type="button"
+                  className="text-action"
+                  disabled={testing}
+                  onClick={() => void testNotification(draft.alarm_seconds)}
+                >
+                  Testar som
+                </button>
+              </div>
+              <p className="muted">
+                O Horas abre e toca um som repetido apenas nos avisos em que você escolher Despertador.
+              </p>
+              <label className="alarm-duration">
+                Duração do som
+                <select
+                  value={draft.alarm_seconds}
+                  onChange={(event) => update((current) => ({ ...current, alarm_seconds: Number(event.target.value) }))}
+                >
+                  <option value={0}>Até eu desligar</option>
+                  <option value={10}>10 segundos</option>
+                  <option value={30}>30 segundos</option>
+                  <option value={60}>1 minuto</option>
+                  <option value={180}>3 minutos</option>
+                  <option value={300}>5 minutos</option>
+                </select>
+              </label>
+            </div>
             <div className="startup-options">
               <h4>Inicialização e bandeja</h4>
               <label className="startup-toggle">

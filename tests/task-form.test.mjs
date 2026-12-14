@@ -77,3 +77,19 @@ test('mantém o horário e o aviso na etapa certa depois de remover uma linha', 
   form.set('step-time-3', '24:01');
   assert.equal(taskSubmission(create, form).field, 'step-time-3');
 });
+
+test('o despertador é independente por etapa e exige um horário', () => {
+  const form = fields();
+  form.set('notify', 'alarm');
+  form.set('step-id', '2');
+  form.set('step-name-2', 'Manhã');
+  form.set('step-time-2', '0830');
+  form.set('step-notify-2', 'alarm');
+  const result = taskSubmission(create, form);
+  assert.deepEqual(result.timing, { time: null, notify: false });
+  assert.deepEqual(result.steps[0].timing, { time: '08:30', notify: true, urgent: true });
+  form.set('time', '2100');
+  form.set('step-notify-2', '');
+  assert.deepEqual(taskSubmission(create, form).timing, { time: '21:00', notify: true, urgent: true });
+  assert.deepEqual(taskSubmission(create, form).steps[0].timing, { time: '08:30', notify: false });
+});

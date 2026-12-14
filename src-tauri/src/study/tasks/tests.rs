@@ -12,6 +12,7 @@ fn task_reminders_follow_pending_days_and_respect_exceptions() {
     let timing = TaskTiming {
         time: Some("08:30".into()),
         notify: true,
+        urgent: false,
     };
     let mut data = Data::default();
     for carry in [false, true] {
@@ -66,7 +67,7 @@ fn task_reminders_follow_pending_days_and_respect_exceptions() {
     .unwrap();
     assert_eq!(
         data.due_tasks(tuesday),
-        vec![("2".into(), "Comprar pão".into())]
+        vec![("2".into(), "Comprar pão".into(), false)]
     );
     data.apply(
         Action::ToggleTask {
@@ -81,12 +82,59 @@ fn task_reminders_follow_pending_days_and_respect_exceptions() {
     assert!(data.due_tasks(tuesday).is_empty());
     assert_eq!(
         data.due_tasks(tuesday + Duration::days(1)),
-        vec![("3".into(), "Caminhar".into())]
+        vec![("3".into(), "Caminhar".into(), false)]
     );
     data.validate().unwrap();
     for time in [None, Some("24:00".into()), Some("8:30".into())] {
-        assert!(TaskTiming { time, notify: true }.validate().is_err());
+        assert!(TaskTiming {
+            time,
+            notify: true,
+            urgent: false,
+        }
+        .validate()
+        .is_err());
     }
+}
+
+#[test]
+fn urgent_reminders_are_individual_and_legacy_timings_default_to_nonurgent() {
+    let now = Local.with_ymd_and_hms(2026, 12, 13, 8, 30, 0).unwrap();
+    let day = now.date_naive();
+    let mut data = Data::default();
+    let action = serde_json::json!({"type":"task","day":day,"title":"Rotina","carry":false,
+    "timing":{"time":"08:30","notify":true,"urgent":true},
+    "steps":[
+        {"name":"Normal","timing":{"time":"08:30","notify":true}},
+        {"name":"Urgente","timing":{"time":"08:30","notify":true,"urgent":true}}
+    ]});
+    data.apply(serde_json::from_value(action).unwrap(), now, None)
+        .unwrap();
+
+    assert_eq!(
+        data.due_tasks(now),
+        vec![
+            ("1".into(), "Rotina".into(), true),
+            ("1:step:0:Normal".into(), "Rotina · Normal".into(), false),
+            ("1:step:0:Urgente".into(), "Rotina · Urgente".into(), true),
+        ]
+    );
+    assert!(TaskTiming {
+        time: Some("08:30".into()),
+        notify: false,
+        urgent: true,
+    }
+    .validate()
+    .is_err());
+
+    let legacy: Data = serde_json::from_str(r#"{"tasks":[{"id":1,"day":"2026-12-13","title":"Legada","done":false,"timing":{"time":"08:30","notify":true},"steps":[{"name":"Etapa","timing":{"time":"08:30","notify":true}}]}],"next_id":1}"#).unwrap();
+    assert!(!legacy.tasks[0].timing.urgent);
+    assert!(!legacy.tasks[0].steps[0].timing.urgent);
+    let serialized = serde_json::to_value(&legacy).unwrap();
+    assert!(serialized["tasks"][0]["timing"].get("urgent").is_none());
+    assert!(serialized["tasks"][0]["steps"][0]["timing"]
+        .get("urgent")
+        .is_none());
+    legacy.validate().unwrap();
 }
 
 #[test]

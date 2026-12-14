@@ -335,7 +335,7 @@ export function TaskList({
   );
 }
 
-function Bell() {
+function AlertIcon({ alarm }: { alarm?: boolean }) {
   return (
     <svg
       width="16"
@@ -348,7 +348,14 @@ function Bell() {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M6 10a6 6 0 0 1 12 0c0 4 2 5 2 7H4c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v2" />
+      {alarm ? (
+        <>
+          <circle cx="12" cy="13" r="8" />
+          <path d="M2 6l4-4m12 0 4 4M12 9v4l3 2M6 19l-2 2m14-2 2 2" />
+        </>
+      ) : (
+        <path d="M6 10a6 6 0 0 1 12 0c0 4 2 5 2 7H4c0-2 2-3 2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v2" />
+      )}
     </svg>
   );
 }
@@ -378,9 +385,9 @@ function TaskHour({ timing }: { timing?: TaskTiming }) {
     timing?.time && (
       <span className="task-hour">
         {timing.notify && (
-          <span className="task-bell" title="Notificação ativada">
-            <Bell />
-            <span className="sr-only">Notificação às </span>
+          <span className="task-bell" title={timing.urgent ? 'Despertador ativado' : 'Notificação ativada'}>
+            <AlertIcon alarm={timing.urgent} />
+            <span className="sr-only">{timing.urgent ? 'Despertador às ' : 'Notificação às '}</span>
           </span>
         )}
         <time>{timing.time}</time>
@@ -389,11 +396,34 @@ function TaskHour({ timing }: { timing?: TaskTiming }) {
   );
 }
 
-function StepEditor({ steps = [], parentAlert }: { steps?: TaskStep[]; parentAlert: boolean }) {
+function alertMode(timing?: TaskTiming) {
+  return timing?.urgent ? 'alarm' : timing?.notify ? 'on' : '';
+}
+
+function AlertOptions() {
+  return (
+    <>
+      <option value="">Sem aviso</option>
+      <option value="on">Notificação</option>
+      <option value="alarm">Despertador</option>
+    </>
+  );
+}
+
+function AlertHint({ alarm }: { alarm: boolean }) {
+  return (
+    <p className="task-hint muted">
+      No Linux, mantenha o Horas aberto ou na bandeja.
+      {alarm && ' Ajuste a duração do toque em Configurações → Despertador.'}
+    </p>
+  );
+}
+
+function StepEditor({ steps = [], parentMode }: { steps?: TaskStep[]; parentMode: string }) {
   const [rows, setRows] = useState(() =>
     steps.length
-      ? steps.map((step, id) => ({ id, name: step.name, time: step.timing.time ?? '', notify: step.timing.notify }))
-      : [{ id: 0, name: '', time: '', notify: false }],
+      ? steps.map((step, id) => ({ id, name: step.name, time: step.timing.time ?? '', notify: alertMode(step.timing) }))
+      : [{ id: 0, name: '', time: '', notify: '' }],
   );
   const nextId = useRef(rows.length);
   const section = useRef<HTMLDetailsElement>(null);
@@ -407,7 +437,7 @@ function StepEditor({ steps = [], parentAlert }: { steps?: TaskStep[]; parentAle
   function add() {
     if (rows.length >= 50) return;
     const id = nextId.current++;
-    setRows([...rows, { id, name: '', time: '', notify: false }]);
+    setRows([...rows, { id, name: '', time: '', notify: '' }]);
     focus(id);
   }
   return (
@@ -449,7 +479,7 @@ function StepEditor({ steps = [], parentAlert }: { steps?: TaskStep[]; parentAle
                   index,
                   1,
                   { ...row, name: lines[0] },
-                  ...lines.slice(1).map((name) => ({ id: nextId.current++, name, time: '', notify: false })),
+                  ...lines.slice(1).map((name) => ({ id: nextId.current++, name, time: '', notify: '' })),
                 );
                 setRows(copy);
               }}
@@ -460,25 +490,20 @@ function StepEditor({ steps = [], parentAlert }: { steps?: TaskStep[]; parentAle
               inputMode="numeric"
               placeholder="HH:MM"
               value={time}
-              onChange={(e) => change({ time: e.target.value, notify: !!e.target.value && notify })}
+              onChange={(e) => change({ time: e.target.value, notify: e.target.value ? notify : '' })}
               onBlur={() => {
                 if (validTime) change({ time: validTime });
               }}
             />
-            <label
-              className="task-option"
-              title={validTime ? 'Notificar no horário' : 'Defina um horário para receber um aviso'}
+            <select
+              name={'step-notify-' + id}
+              aria-label={'Aviso de ' + label}
+              disabled={!validTime}
+              value={validTime ? notify : ''}
+              onChange={(e) => change({ notify: e.target.value })}
             >
-              <input
-                type="checkbox"
-                name={'step-notify-' + id}
-                aria-label={'Notificar sobre ' + label}
-                disabled={!validTime}
-                checked={!!validTime && notify}
-                onChange={(e) => change({ notify: e.target.checked })}
-              />
-              <Bell /> <span>Notificar</span>
-            </label>
+              <AlertOptions />
+            </select>
             <button
               type="button"
               className="remove-step"
@@ -499,8 +524,8 @@ function StepEditor({ steps = [], parentAlert }: { steps?: TaskStep[]; parentAle
           + Adicionar etapa
         </button>
       )}
-      {!parentAlert && rows.some((r) => r.notify && parseTaskTime(r.time)) && (
-        <p className="task-hint muted">No Linux, mantenha o Horas aberto ou na bandeja.</p>
+      {!parentMode && rows.some((r) => r.notify && parseTaskTime(r.time)) && (
+        <AlertHint alarm={rows.some((r) => r.notify === 'alarm' && parseTaskTime(r.time))} />
       )}
     </details>
   );
@@ -519,7 +544,7 @@ export function TaskFields({
 }) {
   const [frequency, setFrequency] = useState('once');
   const [time, setTime] = useState(task?.timing?.time ?? '');
-  const [notify, setNotify] = useState(task?.timing?.notify ?? false);
+  const [notify, setNotify] = useState(alertMode(task?.timing));
   const [carry, setCarry] = useState(task?.carry ?? false);
   const once = task ? !task.weekdays : frequency === 'once';
   const validTime = parseTaskTime(time);
@@ -559,25 +584,26 @@ export function TaskFields({
             value={time}
             onChange={(event) => {
               setTime(event.target.value);
-              if (!event.target.value) setNotify(false);
+              if (!event.target.value) setNotify('');
             }}
             onBlur={() => {
               if (validTime) setTime(validTime);
             }}
           />
         </label>
-        <label className="task-option">
-          <input
-            type="checkbox"
+        <label>
+          Aviso
+          <select
             name="notify"
-            checked={notify && !!validTime}
             disabled={!validTime}
-            onChange={(e) => setNotify(e.target.checked)}
-          />
-          <Bell /> Notificar
+            value={validTime ? notify : ''}
+            onChange={(e) => setNotify(e.target.value)}
+          >
+            <AlertOptions />
+          </select>
         </label>
       </div>
-      {notify && validTime && <p className="task-hint muted">No Linux, mantenha o Horas aberto ou na bandeja.</p>}
+      {notify && validTime && <AlertHint alarm={notify === 'alarm'} />}
       {!task && (
         <>
           <fieldset className="goal-scopes">
@@ -630,7 +656,7 @@ export function TaskFields({
           </span>
         </label>
       )}
-      <StepEditor steps={task?.steps} parentAlert={!!(notify && validTime)} />
+      <StepEditor steps={task?.steps} parentMode={validTime ? notify : ''} />
     </>
   );
 }

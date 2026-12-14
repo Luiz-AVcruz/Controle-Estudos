@@ -9,6 +9,10 @@ mod tests;
 
 const MAX_STEPS: usize = 50;
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct TaskCategory {
     pub(super) id: Id,
@@ -20,14 +24,17 @@ pub(super) struct TaskCategory {
 pub(crate) struct TaskTiming {
     pub(super) time: Option<String>,
     pub(super) notify: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(super) urgent: bool,
 }
 
 impl TaskTiming {
     pub(super) fn validate(&self) -> Result<()> {
-        if self
-            .time
-            .as_deref()
-            .map_or(self.notify, |time| !valid_time(time))
+        if self.urgent && !self.notify
+            || self
+                .time
+                .as_deref()
+                .map_or(self.notify, |time| !valid_time(time))
         {
             return Err("Informe um horário válido no formato HH:MM.".into());
         }
@@ -311,7 +318,7 @@ impl Data {
         Ok(routine)
     }
 
-    pub fn due_tasks(&self, now: DateTime<Local>) -> Vec<(String, String)> {
+    pub fn due_tasks(&self, now: DateTime<Local>) -> Vec<(String, String, bool)> {
         let day = now.date_naive();
         let time = now.format("%H:%M").to_string();
         let mut due = Vec::new();
@@ -321,7 +328,7 @@ impl Data {
                            steps: &[TaskStep],
                            checked: Option<&Vec<usize>>| {
             if timing.due(&time) {
-                due.push((id.to_string(), title.to_owned()));
+                due.push((id.to_string(), title.to_owned(), timing.urgent));
             }
             for (index, step) in steps.iter().enumerate() {
                 if !step.timing.due(&time) || checked.is_some_and(|done| done.contains(&index)) {
@@ -334,6 +341,7 @@ impl Data {
                 due.push((
                     format!("{id}:step:{occurrence}:{}", step.name),
                     format!("{title} · {}", step.name),
+                    step.timing.urgent,
                 ));
             }
         };

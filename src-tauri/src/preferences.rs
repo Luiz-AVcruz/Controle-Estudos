@@ -10,7 +10,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 pub(crate) struct PreferencesState(Mutex<PreferencesFile>);
@@ -33,6 +33,7 @@ struct Saved {
 #[serde(default)]
 pub(crate) struct Preferences {
     reminders: Vec<Reminder>,
+    alarm_seconds: u16,
     autostart: bool,
     pub(crate) tray: bool,
     startup: Startup,
@@ -53,6 +54,8 @@ struct Reminder {
     time: String,
     weekdays: Vec<u32>,
     enabled: bool,
+    #[serde(default)]
+    urgent: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -86,8 +89,16 @@ impl Saved {
     }
 }
 
+fn validate_alarm_seconds(seconds: u16) -> Result<()> {
+    match seconds {
+        0 | 10 | 30 | 60 | 180 | 300 => Ok(()),
+        _ => Err("Duração do despertador inválida.".into()),
+    }
+}
+
 impl Preferences {
     fn validate(&mut self) -> Result<()> {
+        validate_alarm_seconds(self.alarm_seconds)?;
         let mut ids = HashSet::new();
         for reminder in &mut self.reminders {
             if reminder.id == 0
@@ -231,7 +242,7 @@ fn notify(title: &str, body: &str) -> Result<()> {
         .appname("Horas")
         .icon("horas")
         .summary(title)
-        .body(body)
+        .body(&escape_markup(body))
         .show()
         .map(|_| ())
         .map_err(|error| format!("Não foi possível enviar a notificação ao sistema. {error}"))
@@ -243,7 +254,17 @@ fn notify(_: &str, _: &str) -> Result<()> {
 }
 
 #[tauri::command]
-pub(crate) async fn test_notification() -> Result<()> {
+pub(crate) async fn test_notification(app: AppHandle, alarm_seconds: Option<u16>) -> Result<()> {
+    if let Some(seconds) = alarm_seconds {
+        validate_alarm_seconds(seconds)?;
+        return app
+            .emit_to(
+                "main",
+                "alarm",
+                ("Teste de som", "Este é o som do despertador.", seconds),
+            )
+            .map_err(|error| error.to_string());
+    }
     tauri::async_runtime::spawn_blocking(|| notify("Horas", "Seus lembretes podem aparecer aqui."))
         .await
         .map_err(|error| error.to_string())?
@@ -309,34 +330,48 @@ pub(crate) fn schedule(app: AppHandle) {
     });
 }
 
+fn alert(app: &AppHandle, title: &str, body: &str, urgent: bool) -> Result<()> {
+    if !urgent {
+        return notify(title, body);
+    }
+    let state = app.state::<PreferencesState>();
+    let seconds = state
+        .0
+        .lock()
+        .map_err(|_| "Configurações indisponíveis.")?
+        .saved
+        .preferences
+        .alarm_seconds;
+    crate::show_main(app);
+    app.emit_to("main", "alarm", (title, body, seconds))
+        .map_err(|error| error.to_string())
+}
+
 fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
     let state = app.state::<PreferencesState>();
-    let reminder_result = send_due(&state, now, |reminder| {
-        match reminder.kind {
-            ReminderKind::Study => {
-                notify("Hora de estudar", "Abra o Horas para começar uma sessão.")
+    let reminder_result = send_due(&state, now, |reminder| match reminder.kind {
+        ReminderKind::Study => alert(
+            app,
+            "Hora de estudar",
+            "Abra o Horas para começar uma sessão.",
+            reminder.urgent,
+        ),
+        ReminderKind::Goals => {
+            let app_state = app.state::<App>();
+            let goals = {
+                let store = app_state.0.lock().map_err(|_| "Estado indisponível.")?;
+                let live = store.running.map_or(0, |since| since.elapsed().as_secs());
+                store.data.pending_goals(now.date_naive(), live)
+            };
+            if goals.is_empty() {
+                return Ok(());
             }
-            ReminderKind::Goals => {
-                let app_state = app.state::<App>();
-                let goals = {
-                    let store = app_state.0.lock().map_err(|_| "Estado indisponível.")?;
-                    let live = store.running.map_or(0, |since| since.elapsed().as_secs());
-                    store.data.pending_goals(now.date_naive(), live)
-                };
-                if goals.is_empty() {
-                    return Ok(());
-                }
-                let body = goals
-                    .iter()
-                    .map(|(name, seconds)| {
-                        // A especificação de notificações permite markup no corpo.
-                        let name = escape_markup(name);
-                        format!("{name} · faltam {} min", seconds.div_ceil(60))
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                notify("Metas pendentes", &body)
-            }
+            let body = goals
+                .iter()
+                .map(|(name, seconds)| format!("{name} · faltam {} min", seconds.div_ceil(60)))
+                .collect::<Vec<_>>()
+                .join("\n");
+            alert(app, "Metas pendentes", &body, reminder.urgent)
         }
     });
     let app_state = app.state::<App>();
@@ -344,9 +379,8 @@ fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
         let store = app_state.0.lock().map_err(|_| "Estado indisponível.")?;
         store.data.due_tasks(now)
     };
-    let task_result = send_due_tasks(&state, now, tasks, |title| {
-        let title = escape_markup(&title);
-        notify("Afazer pendente", &title)
+    let task_result = send_due_tasks(&state, now, tasks, |title, urgent| {
+        alert(app, "Afazer pendente", &title, urgent)
     });
     reminder_result.and(task_result)
 }
@@ -361,8 +395,8 @@ fn escape_markup(value: &str) -> String {
 fn send_due_tasks(
     state: &PreferencesState,
     now: DateTime<Local>,
-    tasks: Vec<(String, String)>,
-    mut send: impl FnMut(String) -> Result<()>,
+    tasks: Vec<(String, String, bool)>,
+    mut send: impl FnMut(String, bool) -> Result<()>,
 ) -> Result<()> {
     let day = now.date_naive();
     let time = now.format("%H:%M").to_string();
@@ -370,7 +404,7 @@ fn send_due_tasks(
         let file = state.0.lock().map_err(|_| "Configurações indisponíveis.")?;
         tasks
             .into_iter()
-            .filter(|(source, _)| {
+            .filter(|(source, _, _)| {
                 let key = format!("{source}:{time}");
                 file.saved
                     .delivered_tasks
@@ -380,8 +414,8 @@ fn send_due_tasks(
             .collect::<Vec<_>>()
     };
     let mut failure = None;
-    for (source, title) in pending {
-        if let Err(error) = send(title) {
+    for (source, title, urgent) in pending {
+        if let Err(error) = send(title, urgent) {
             failure = Some(error);
             continue;
         }
@@ -519,11 +553,11 @@ mod tests {
             .single()
             .unwrap();
         let tasks = vec![
-            ("1".to_owned(), "Ler capítulo".to_owned()),
-            ("2".to_owned(), "Tarefa <importante>".to_owned()),
+            ("1".to_owned(), "Ler capítulo".to_owned(), false),
+            ("2".to_owned(), "Tarefa <importante>".to_owned(), false),
         ];
         let mut received = Vec::new();
-        assert!(send_due_tasks(&state, day, tasks.clone(), |title| {
+        assert!(send_due_tasks(&state, day, tasks.clone(), |title, _| {
             received.push(title.clone());
             if title.starts_with("Ler") {
                 Ok(())
@@ -534,14 +568,14 @@ mod tests {
         .is_err());
         assert_eq!(received, ["Ler capítulo", "Tarefa <importante>"]);
         let mut retried = Vec::new();
-        send_due_tasks(&state, day, tasks.clone(), |title| {
+        send_due_tasks(&state, day, tasks.clone(), |title, _| {
             retried.push(title);
             Ok(())
         })
         .unwrap();
         assert_eq!(retried, ["Tarefa <importante>"]);
         let mut duplicate = Vec::new();
-        send_due_tasks(&state, day, tasks.clone(), |title| {
+        send_due_tasks(&state, day, tasks.clone(), |title, _| {
             duplicate.push(title);
             Ok(())
         })
@@ -549,7 +583,7 @@ mod tests {
         assert!(duplicate.is_empty());
         let next_day = day + chrono::Duration::days(1);
         let mut next = Vec::new();
-        send_due_tasks(&state, next_day, tasks, |title| {
+        send_due_tasks(&state, next_day, tasks, |title, _| {
             next.push(title);
             Ok(())
         })
@@ -570,27 +604,32 @@ mod tests {
             .single()
             .unwrap();
         let tasks = vec![
-            ("1".into(), "Escovar os dentes".into()),
+            ("1".into(), "Escovar os dentes".into(), false),
             (
                 "1:step:0:Escovar".into(),
                 "Escovar os dentes · Escovar".into(),
+                false,
             ),
             (
                 "1:step:0:Fio dental".into(),
                 "Escovar os dentes · Fio dental".into(),
+                true,
             ),
         ];
 
         let mut sent = Vec::new();
-        assert!(send_due_tasks(&state, day, tasks.clone(), |message| {
-            sent.push(message.clone());
-            if message.ends_with("Fio dental") {
-                Err("Serviço indisponível.".into())
-            } else {
-                Ok(())
-            }
-        })
-        .is_err());
+        assert!(
+            send_due_tasks(&state, day, tasks.clone(), |message, urgent| {
+                assert_eq!(urgent, message.ends_with("Fio dental"));
+                sent.push(message.clone());
+                if message.ends_with("Fio dental") {
+                    Err("Serviço indisponível.".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
         assert_eq!(sent.len(), 3);
         let saved = PreferencesState::read(&path).unwrap();
         assert_eq!(saved.delivered_tasks.len(), 2);
@@ -599,7 +638,7 @@ mod tests {
 
         let reopened_after_failure = PreferencesState::open(path.clone());
         let mut retried = Vec::new();
-        send_due_tasks(&reopened_after_failure, day, tasks.clone(), |message| {
+        send_due_tasks(&reopened_after_failure, day, tasks.clone(), |message, _| {
             retried.push(message);
             Ok(())
         })
@@ -608,7 +647,7 @@ mod tests {
 
         let reopened = PreferencesState::open(path.clone());
         let mut duplicate = Vec::new();
-        send_due_tasks(&reopened, day, tasks.clone(), |message| {
+        send_due_tasks(&reopened, day, tasks.clone(), |message, _| {
             duplicate.push(message);
             Ok(())
         })
@@ -617,7 +656,7 @@ mod tests {
 
         let next_day = day + chrono::Duration::days(1);
         let mut next_day_sent = Vec::new();
-        send_due_tasks(&reopened, next_day, tasks, |message| {
+        send_due_tasks(&reopened, next_day, tasks, |message, _| {
             next_day_sent.push(message);
             Ok(())
         })
@@ -650,8 +689,8 @@ mod tests {
         send_due_tasks(
             &state,
             day,
-            vec![("7".into(), "Comprar pão".into())],
-            |message| {
+            vec![("7".into(), "Comprar pão".into(), false)],
+            |message, _| {
                 sent.push(message);
                 Ok(())
             },
@@ -659,6 +698,18 @@ mod tests {
         .unwrap();
 
         assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn alarm_defaults_to_manual_stop_without_changing_old_reminders() {
+        let mut prefs: Preferences = serde_json::from_str(r#"{"reminders":[{"id":1,"kind":"study","time":"09:00","weekdays":[1],"enabled":true}]}"#).unwrap();
+        assert_eq!(prefs.alarm_seconds, 0);
+        assert!(!prefs.reminders[0].urgent);
+        prefs.alarm_seconds = 10;
+        prefs.reminders[0].urgent = true;
+        prefs.validate().unwrap();
+        prefs.alarm_seconds = 65535;
+        assert!(prefs.validate().is_err());
     }
 
     #[test]

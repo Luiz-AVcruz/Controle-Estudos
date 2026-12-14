@@ -36,6 +36,11 @@ export function isTaskForm(kind: string | undefined) {
   return kind === 'task' || kind === 'rename_task' || kind === 'edit_routine';
 }
 
+function timing(time: string | null, mode: FormDataEntryValue | null): TaskTiming {
+  if (time && mode === 'alarm') return { time, notify: true, urgent: true };
+  return { time, notify: !!time && mode === 'on' };
+}
+
 export function taskSubmission(
   editor: TaskForm,
   values: FormData,
@@ -52,13 +57,13 @@ export function taskSubmission(
     if (!name) return { field: `step-name-${id}`, error: 'Dê um nome à etapa com horário.' };
     if (stepTime === undefined)
       return { field: `step-time-${id}`, error: 'Use um horário de 00:00 a 23:59 em “' + name + '”.' };
-    steps.push({ name, timing: { time: stepTime, notify: stepTime !== null && values.has('step-notify-' + id) } });
+    steps.push({ name, timing: timing(stepTime, values.get('step-notify-' + id)) });
   }
   const fields = {
     category: Number(values.get('category')) || null,
     steps,
     title: String(values.get('title') ?? ''),
-    timing: { time, notify: time !== null && values.has('notify') },
+    timing: timing(time, values.get('notify')),
   };
   const carry = values.get('carry') === '1';
   if (editor.kind !== 'task') {

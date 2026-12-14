@@ -174,3 +174,26 @@
     flex-direction: column;
   }
 }
+.alarm-duration {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+}
+.alarm > div {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.alarm p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  margin-bottom: 1rem;
+}
+.alarm strong {
+  display: block;
+  color: var(--green);
+}
+.alarm button {
+  width: 100%;
+  min-height: 44px;
+}

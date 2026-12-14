@@ -12,7 +12,7 @@ export type Session = {
   other: number;
   note?: string;
 };
-export type TaskTiming = { time: string | null; notify: boolean };
+export type TaskTiming = { time: string | null; notify: boolean; urgent?: boolean };
 export type Category = { id: number; name: string };
 export type TaskStep = { name: string; timing: TaskTiming };
 type TaskDetails = { category?: number | null; steps?: TaskStep[]; checked?: Record<Day, number[]> };

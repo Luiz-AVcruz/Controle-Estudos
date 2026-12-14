@@ -1,3 +1,4 @@
+import { AlarmDialog } from './alarm';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Form } from './form';
 import { StudyTimer, useStudyClock, type TimerAction } from './study-timer';
@@ -1281,5 +1282,6 @@ function App() {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
+    <AlarmDialog />
   </StrictMode>,
 );
