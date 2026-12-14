@@ -9,7 +9,7 @@ const sections = {
   reminders: 'Lembretes',
   alarm: 'Despertador',
   startup: 'Inicialização',
-  finance: 'Finanças',
+  integrations: 'Integrações',
   data: 'Dados e backup',
 };
 
@@ -156,7 +156,7 @@ export function Settings({
               </section>
             </>
           )}
-          <div hidden={section !== 'finance'}>
+          <div hidden={section !== 'integrations'}>
             <FinanceSettings />
           </div>
           {(section === 'reminders' || section === 'alarm' || section === 'startup') && (
