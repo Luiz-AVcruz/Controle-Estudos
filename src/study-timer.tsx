@@ -41,6 +41,13 @@ export function useStudyClock(running: boolean, elapsed: number) {
   }, []);
   return { today, live: running ? elapsed + tick : 0, resetClock };
 }
+function startedLabel(timestamp: number, today: Day) {
+  const date = new Date(timestamp * 1000);
+  const time = date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const day = localToday(date);
+  return day === today ? `às ${time}` : `em ${dayLabel(day)} às ${time}`;
+}
+
 const clock = (seconds: number) =>
   [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map((value) => String(value).padStart(2, '0'))
@@ -133,11 +140,12 @@ export function StudyTimer({
             {interrupted ? (
               <Form
                 className="timer-form"
-                submit={(form) => act({ type: 'recover', seconds: Number(new FormData(form).get('seconds')) })}
+                submit={(form) => act({ type: 'recover', seconds: Number(new FormData(form).get('minutes')) * 60 })}
               >
+                {active?.started != null && <p>O trecho em aberto começou {startedLabel(active.started, today)}.</p>}
                 <label>
-                  Tempo estudado no trecho em aberto (segundos)
-                  <input name="seconds" type="number" min="0" max="2678400" required />
+                  Minutos estudados nesse trecho
+                  <input name="minutes" type="number" min="0" max="44640" required />
                 </label>
                 <button className="primary">Recuperar e pausar</button>
               </Form>

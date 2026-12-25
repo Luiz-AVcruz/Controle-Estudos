@@ -104,8 +104,7 @@ export function shiftMonth(day: Day, months: number): Day {
   return target.toISOString().slice(0, 10);
 }
 
-export function localToday(): Day {
-  const now = new Date();
+export function localToday(now = new Date()): Day {
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
     .map((value, i) => String(value).padStart(i === 0 ? 4 : 2, '0'))
     .join('-');
