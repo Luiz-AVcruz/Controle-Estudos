@@ -22,11 +22,19 @@ use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     webview::{PermissionKind, PermissionResponse},
-    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const TRAY_ID: &str = "horas";
+
+// Sinais POSIX usados pelo Linux ao encerrar a sessão ou o processo.
+#[cfg(target_os = "linux")]
+const SIGHUP: i32 = 1;
+#[cfg(target_os = "linux")]
+const SIGINT: i32 = 2;
+#[cfg(target_os = "linux")]
+const SIGTERM: i32 = 15;
 
 struct App(Mutex<Store>);
 
@@ -275,6 +283,11 @@ fn main() {
             }
             app.manage(prefs);
             preferences::schedule(app.handle().clone());
+            #[cfg(target_os = "linux")]
+            for signal in [SIGHUP, SIGINT, SIGTERM] {
+                let app = app.handle().clone();
+                gio::glib::unix_signal_add_once(signal, move || app.exit(0));
+            }
             Ok(())
         })
         .on_permission_request(|webview, kind| match kind {
@@ -362,6 +375,21 @@ fn main() {
             preferences::save_preferences,
             preferences::test_notification
         ])
-        .run(tauri::generate_context!())
-        .expect("Falha ao iniciar o Horas");
+        .build(tauri::generate_context!())
+        .expect("Falha ao iniciar o Horas")
+        .run(|app, event| {
+            // Cobre o encerramento pelo sistema, que não passa pela janela nem pela bandeja.
+            if let RunEvent::Exit = event {
+                if let Some(state) = app.try_state::<App>() {
+                    let result = state
+                        .0
+                        .lock()
+                        .map_err(|_| "Estado indisponível.".to_string())
+                        .and_then(|mut store| store.pause_if_running());
+                    if let Err(error) = result {
+                        eprintln!("Não foi possível pausar a sessão ao sair. {error}");
+                    }
+                }
+            }
+        });
 }
