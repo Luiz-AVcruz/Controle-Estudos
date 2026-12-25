@@ -159,7 +159,9 @@ fn create_tray(app: &AppHandle) -> Result<()> {
 }
 
 #[tauri::command]
-fn snapshot(app: State<App>) -> Result<Snapshot> {
+fn snapshot(app: State<App>, editor: State<ReviewEditor>) -> Result<Snapshot> {
+    // A interface pede o estado ao carregar. Uma revisão aberta antes de recarregar já não existe.
+    review_commands::close_review(editor);
     Ok(app.0.lock().map_err(|_| "Estado indisponível.")?.snapshot())
 }
 
