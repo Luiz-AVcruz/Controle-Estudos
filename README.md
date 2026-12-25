@@ -1,10 +1,27 @@
 # Horas
 
-App de estudo para acompanhar o tempo por matéria e por exercício. Dá para definir uma meta em minutos ou só estudar e registrar o tempo.
+App desktop para organizar a rotina de estudo e registrar o tempo por matéria e por exercício. As metas são opcionais. Dá para só iniciar o cronômetro e estudar.
 
-![Aba Estudo com um cronômetro, três matérias, exercícios e afazeres de exemplo](media/estudo.png)
+![Aba Estudo com o cronômetro em andamento, três matérias com o tempo do dia e a lista de exercícios](media/estudo.png)
 
-Em **Estudo**, inicie o cronômetro pela matéria e troque de exercício durante a sessão. Ao finalizar, você pode anotar o que estudou. O **Calendário** dá uma prévia do que foi planejado e estudado em cada data. No **Histórico**, você pode editar uma anotação, registrar uma sessão esquecida ou corrigir uma duração. O **Acompanhamento** compara as matérias por semana ou mês.
+- **Estudo:** inicie o cronômetro pela matéria ou pelo exercício e troque entre eles pela lista. A sessão continua visível nas outras abas. Ao finalizar, você pode anotar o que estudou. Matérias que não estão em uso podem ser arquivadas sem perder o histórico. Também dá para adiantar ou compensar o estudo de outra data.
+- **Metas:** defina os minutos do dia inteiro ou de uma matéria. A meta pode valer para uma data, seguir um padrão semanal ou mudar durante um mês.
+- **Afazeres:** crie tarefas pontuais ou repetidas, com categorias, etapas, horário e aviso. As metas de estudo do dia aparecem na mesma lista.
+- **Calendário:** veja o que foi planejado e estudado em cada data, com filtros para estudos e afazeres.
+- **Revisão do dia:** guarde uma nota, um áudio e o próximo passo. O dia pode ser exportado em Markdown.
+- **Histórico:** edite anotações, registre uma sessão esquecida ou corrija uma duração.
+- **Acompanhamento:** veja o total da semana ou do mês, compare com o período anterior e saiba quanto falta de cada meta até hoje.
+
+![Aba Afazeres com a semana, as metas de estudo e tarefas separadas por categoria](media/afazeres.png)
+
+No Linux, os lembretes de estudo e os avisos dos afazeres chegam como notificação enquanto o Horas está aberto ou na bandeja.
+
+### Depois da versão 1.0.0
+
+Estas opções já estão no código, mas ainda não fazem parte dos instaladores:
+
+- **Despertador, no Linux:** cada aviso pode tocar um som até você desligar ou pelo tempo escolhido em **Configurações → Despertador**.
+- **Finanças:** o calendário pode mostrar aulas e serviços registrados no [Finanças](https://github.com/Luiz-AVcruz/Controle-Financas). A leitura é local, não altera a base e começa desligada. Ative em **Configurações → Integrações**.
 
 ## Baixar
 
@@ -14,7 +31,7 @@ Os instaladores para Linux, Windows e macOS ficam em [Releases](https://github.c
 - Windows x64: instalador `.exe`.
 - macOS com Apple Silicon ou Intel: imagem universal `.dmg`.
 
-O instalador do Windows não tem assinatura de distribuição. O app para macOS tem assinatura ad hoc, sem notarização da Apple, e pode exigir autorização em Privacidade e Segurança. Os lembretes de estudo estão disponíveis no Linux.
+O instalador do Windows não tem assinatura de distribuição. O app para macOS tem assinatura ad hoc, sem notarização da Apple, e pode exigir autorização em Privacidade e Segurança.
 
 ## Desenvolver no Linux
 
@@ -29,7 +46,7 @@ Para compilar o app e gerar um pacote `.deb`, rode `npm run tauri -- build`. O e
 
 ## Dados locais
 
-O app funciona offline e guarda os registros em SQLite, normalmente em `~/.local/share/dev.luizavcruz.horas/`. Em **Configurações → Dados e backup**, você pode criar um backup em `~/Misc/Backups/Horas/` ou restaurar um arquivo. Pause a sessão antes de restaurar.
+O app funciona offline e guarda os registros em SQLite, normalmente em `~/.local/share/dev.luizavcruz.horas/`. Em **Configurações → Dados e backup**, você pode criar um backup em `~/Misc/Backups/Horas/` ou restaurar um arquivo. O backup inclui as revisões e os áudios. Pause a sessão antes de restaurar.
 
 ## Desenvolvimento
 
