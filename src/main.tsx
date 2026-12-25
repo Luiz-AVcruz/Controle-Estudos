@@ -49,16 +49,17 @@ import {
 const appIcon = new URL('../src-tauri/icons/icon.png?no-inline', import.meta.url).href;
 
 type View = 'plan' | 'tasks' | 'calendar' | 'history' | 'tracking' | 'settings';
+type Start = { subject: number; exercise?: number };
 type Editor =
   | { kind: 'goal'; subject?: Subject; day: Day; scope: GoalScope }
   | { kind: 'subject' | 'exercise' | 'reuse'; day: Day }
   | TaskEditor
   | { kind: 'delete_exercise'; day: Day; id: number; title: string }
   | { kind: 'rename_exercise' | 'move_exercise'; id: number; day: Day; title: string }
-  | { kind: 'confirm_study_day'; subject: number; day: Day }
-  | { kind: 'start'; subject: number; day?: Day }
-  | { kind: 'switch_subject'; subject: number }
-  | { kind: 'finish_note'; session: Session; nextSubject?: number }
+  | ({ kind: 'confirm_study_day'; day: Day } & Start)
+  | ({ kind: 'start'; day?: Day } & Start)
+  | { kind: 'switch_subject'; subject: number; next?: Start }
+  | { kind: 'finish_note'; session: Session; next?: Start }
   | HistoryEditor;
 type Snapshot = { data: Data; interrupted: boolean; elapsed: number; today: Day; review_days: Day[] };
 type Action =
@@ -76,9 +77,9 @@ type Action =
   | { type: 'plan_exercise' | 'toggle_exercise' | 'unplan_exercise' | 'delete_exercise'; day: Day; id: number }
   | { type: 'rename_exercise'; id: number; title: string }
   | { type: 'move_exercise' | 'move_task'; id: number; day: Day; destination: Day }
-  | { type: 'start'; subject: number; initial_seconds?: number; day?: Day }
+  | { type: 'start'; subject: number; exercise?: number; initial_seconds?: number; day?: Day }
   | { type: 'delete_session'; id: number }
-  | { type: 'save_session_note'; id: number; note: string; next_subject?: number }
+  | { type: 'save_session_note'; id: number; note: string; next_subject?: number; next_exercise?: number }
   | TimerAction
   | { type: 'manual'; day: Day; subject: number; seconds: number }
   | { type: 'correction'; id: number; attempt: number | null; seconds: number };
@@ -333,6 +334,15 @@ function App() {
         ? 'Em andamento'
         : 'Em pausa'
     : 'Sem sessão';
+  // A próxima sessão herda a data da atual quando ela foi adiantada ou compensada.
+  const nextDay = current?.studied_on ? current.day : today;
+  const switchBlock = !current
+    ? ''
+    : interrupted
+      ? 'Recupere a sessão interrompida para começar outra.'
+      : selected !== nextDay
+        ? 'Finalize a sessão aberta para estudar nesta data.'
+        : '';
   const reusable = data.exercises.filter((e) => !dayExercises.includes(e));
   const deleting =
     editor?.kind === 'delete_category' ||
@@ -340,8 +350,8 @@ function App() {
     editor?.kind === 'delete_exercise' ||
     editor?.kind === 'delete_session';
 
-  async function startSession(subject: number, initialSeconds: number, day?: Day) {
-    if (!(await act({ type: 'start', subject, initial_seconds: initialSeconds, day }))) return false;
+  async function startSession({ subject, exercise }: Start, initialSeconds: number, day?: Day) {
+    if (!(await act({ type: 'start', subject, exercise, initial_seconds: initialSeconds, day }))) return false;
     dialog.current?.close();
     setAlreadyStudying(false);
     setDay(day === localToday() ? undefined : day);
@@ -349,43 +359,56 @@ function App() {
     return true;
   }
 
-  async function prepareStart(subject: number, day?: Day) {
+  async function prepareStart({ subject, exercise }: Start, day?: Day) {
     if (alreadyStudying) {
-      openEditor({ kind: 'start', subject, day });
+      openEditor({ kind: 'start', subject, exercise, day });
       return false;
     }
-    return startSession(subject, 0, day);
+    return startSession({ subject, exercise }, 0, day);
   }
 
-  function requestStart(subject: number, opener: HTMLButtonElement) {
+  function requestStart(start: Start, opener: HTMLButtonElement) {
     opener.focus();
     if (selected !== today) {
-      openEditor({ kind: 'confirm_study_day', subject, day: selected });
+      openEditor({ kind: 'confirm_study_day', ...start, day: selected });
     } else {
-      void prepareStart(subject);
+      void prepareStart(start);
     }
   }
 
-  async function completeSession(nextSubject?: number) {
+  function requestSwitch(next: Start, opener: HTMLButtonElement) {
+    if (!current) return;
+    opener.focus();
+    openEditor({ kind: 'switch_subject', subject: current.subject, next });
+  }
+
+  async function requestExercise(start: Required<Start>, opener: HTMLButtonElement) {
+    if (!current) requestStart(start, opener);
+    else if (current.subject !== start.subject) requestSwitch(start, opener);
+    else if (await act({ type: 'select', exercise: start.exercise })) timerHeading.current?.focus();
+  }
+
+  async function completeSession(next?: Start) {
     if (!current) return false;
     return run(async () => {
       const value = await tauri!.core.invoke<Snapshot>('apply', { action: { type: 'finish' } });
       receive(value);
       const session = value.data.sessions.find((item) => item.id === current.id);
       if (!session) throw new Error('Sessão finalizada indisponível.');
-      setEditor({ kind: 'finish_note', session, nextSubject });
+      setEditor({ kind: 'finish_note', session, next });
     });
   }
 
   async function skipFinishNote() {
     if (editor?.kind !== 'finish_note') return;
     if (
-      editor.nextSubject !== undefined &&
+      editor.next &&
       !(await act({
         type: 'save_session_note',
         id: editor.session.id,
         note: '',
-        next_subject: editor.nextSubject,
+        next_subject: editor.next.subject,
+        next_exercise: editor.next.exercise,
       }))
     )
       return;
@@ -400,16 +423,17 @@ function App() {
     let action: Action;
     switch (editor.kind) {
       case 'confirm_study_day':
-        return prepareStart(editor.subject, editor.day);
+        return prepareStart(editor, editor.day);
       case 'switch_subject':
-        return completeSession(Number(get('subject')));
+        return completeSession(editor.next ?? { subject: Number(get('subject')) });
       case 'finish_note':
       case 'session_note':
         action = {
           type: 'save_session_note',
           id: editor.session.id,
           note: get('note'),
-          next_subject: editor.kind === 'finish_note' ? editor.nextSubject : undefined,
+          next_subject: editor.kind === 'finish_note' ? editor.next?.subject : undefined,
+          next_exercise: editor.kind === 'finish_note' ? editor.next?.exercise : undefined,
         };
         break;
       case 'goal': {
@@ -490,7 +514,7 @@ function App() {
         break;
       }
       case 'start':
-        return startSession(editor.subject, Number(get('minutes')) * 60, editor.day);
+        return startSession(editor, Number(get('minutes')) * 60, editor.day);
       case 'manual':
         action = {
           type: 'manual',
@@ -810,7 +834,8 @@ function App() {
                     timeBySubject={timeBySubject}
                     day={selected}
                     today={today}
-                    sessionOpen={!!current}
+                    current={current?.subject}
+                    switchBlock={switchBlock}
                     add={() => openEditor({ kind: 'subject', day: selected })}
                     editGoal={(subject) => {
                       const hasOverride = data.goals.some(
@@ -832,7 +857,8 @@ function App() {
                         scope,
                       });
                     }}
-                    start={(id, opener) => void requestStart(id, opener)}
+                    start={(subject, opener) => requestStart({ subject }, opener)}
+                    switchTo={(subject, opener) => requestSwitch({ subject }, opener)}
                     move={(id, before) => act({ type: 'move_subject', id, before })}
                   />
                 </div>
@@ -874,6 +900,8 @@ function App() {
                       items={dayExercises}
                       render={(exercise) => {
                         const time = timeByExercise.get(exercise.id) ?? 0;
+                        const sameSubject = current?.subject === exercise.subject;
+                        const startLabel = current ? 'Trocar' : studyDayAction(selected, today);
                         const canDelete =
                           !exercise.done &&
                           !data.planned.some((entry) => entry.exercise === exercise.id && entry.day !== selected) &&
@@ -902,6 +930,27 @@ function App() {
                                 </small>
                               </span>
                             </label>
+                            {currentExercise === exercise.id ? (
+                              <span className="start-current">Atual</span>
+                            ) : (
+                              !exercise.done && (
+                                <button
+                                  type="button"
+                                  className="subject-start"
+                                  disabled={!!current && (interrupted || (!sameSubject && !!switchBlock))}
+                                  aria-label={`${startLabel} exercício ${exercise.title}`}
+                                  aria-describedby={switchBlock && !sameSubject ? 'switch-block' : undefined}
+                                  onClick={(event) =>
+                                    void requestExercise(
+                                      { subject: exercise.subject, exercise: exercise.id },
+                                      event.currentTarget,
+                                    )
+                                  }
+                                >
+                                  {startLabel}
+                                </button>
+                              )
+                            )}
                             <ItemActions
                               title={exercise.title}
                               rename={() =>
@@ -1023,7 +1072,7 @@ function App() {
         }}
         onCancel={(event) => {
           if (busy) event.preventDefault();
-          else if (editor?.kind === 'finish_note' && editor.nextSubject !== undefined) {
+          else if (editor?.kind === 'finish_note' && editor.next) {
             // A troca já foi confirmada. Dispensar a anotação não pode deixar o cronômetro parado.
             event.preventDefault();
             void skipFinishNote();
@@ -1057,7 +1106,10 @@ function App() {
                     confirm_study_day:
                       editor.kind === 'confirm_study_day' ? `${studyDayAction(editor.day, today)} estudo?` : '',
                     start: 'Quanto tempo você já estudou?',
-                    switch_subject: 'Trocar matéria',
+                    switch_subject:
+                      editor.kind === 'switch_subject' && editor.next
+                        ? `Trocar para ${subjectName(editor.next.subject)}?`
+                        : 'Trocar matéria',
                     finish_note: 'O que você estudou?',
                     session_note: 'Anotação da sessão',
                     delete_session: 'Excluir sessão?',
@@ -1096,7 +1148,15 @@ function App() {
                   {current?.studied_on && current.day !== today && (
                     <p>A próxima sessão também conta para {dayLabel(current.day)}.</p>
                   )}
-                  <Subjects subjects={data.subjects.filter((subject) => subject.id !== editor.subject)} />
+                  {!editor.next ? (
+                    <Subjects subjects={data.subjects.filter((subject) => subject.id !== editor.subject)} />
+                  ) : (
+                    editor.next.exercise !== undefined && (
+                      <p>
+                        A próxima começa em <strong>{exerciseTitle(editor.next.exercise)}</strong>.
+                      </p>
+                    )
+                  )}
                 </>
               ) : editor.kind === 'finish_note' || editor.kind === 'session_note' ? (
                 <>
@@ -1104,9 +1164,10 @@ function App() {
                     {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)} ·{' '}
                     {duration(sessionTime(editor.session))}
                   </p>
-                  {editor.kind === 'finish_note' && editor.nextSubject !== undefined && (
+                  {editor.kind === 'finish_note' && editor.next && (
                     <p>
-                      Próxima matéria: <strong>{subjectName(editor.nextSubject)}</strong>
+                      Próxima matéria: <strong>{subjectName(editor.next.subject)}</strong>
+                      {editor.next.exercise !== undefined && ` · ${exerciseTitle(editor.next.exercise)}`}
                     </p>
                   )}
                   <label>
@@ -1273,18 +1334,16 @@ function App() {
               {editor.kind === 'finish_note' ? (
                 <div className="inline editor-actions">
                   <button type="button" onClick={() => void skipFinishNote()}>
-                    {editor.nextSubject === undefined ? 'Pular' : 'Pular e iniciar'}
+                    {editor.next ? 'Pular e iniciar' : 'Pular'}
                   </button>
-                  <button className="primary">
-                    {editor.nextSubject === undefined ? 'Salvar' : 'Salvar e iniciar'}
-                  </button>
+                  <button className="primary">{editor.next ? 'Salvar e iniciar' : 'Salvar'}</button>
                 </div>
               ) : editor.kind === 'confirm_study_day' ? (
                 <div className="inline editor-actions">
                   <button type="button" onClick={() => dialog.current?.close()}>
                     Cancelar
                   </button>
-                  <button type="button" onClick={() => void prepareStart(editor.subject)}>
+                  <button type="button" onClick={() => void prepareStart(editor)}>
                     Contar para hoje
                   </button>
                   <button className="primary">{studyDayAction(editor.day, today)}</button>

@@ -881,6 +881,12 @@ summary:hover {
   background-color: var(--calendar-selected);
   border-color: var(--green);
 }
+.start-current {
+  min-width: 4.05rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.87rem;
+}
 .session-bar {
   position: sticky;
   z-index: 5;

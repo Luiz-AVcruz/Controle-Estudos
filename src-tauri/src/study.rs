@@ -272,6 +272,8 @@ pub enum Action {
         day: Option<NaiveDate>,
         #[serde(default)]
         initial_seconds: u64,
+        #[serde(default)]
+        exercise: Option<Id>,
     },
     DeleteSession {
         id: Id,
@@ -281,6 +283,8 @@ pub enum Action {
         note: String,
         #[serde(default)]
         next_subject: Option<Id>,
+        #[serde(default)]
+        next_exercise: Option<Id>,
     },
     Select {
         exercise: Option<Id>,
@@ -337,6 +341,14 @@ impl Data {
             .any(|s| s.id == id)
             .then_some(())
             .ok_or("Matéria não encontrada.".into())
+    }
+
+    fn exercise_of(&self, id: Id, subject: Id) -> Result<()> {
+        self.exercises
+            .iter()
+            .any(|e| e.id == id && e.subject == subject)
+            .then_some(())
+            .ok_or("Escolha um exercício da matéria da sessão.".into())
     }
 
     /// Matéria e segundos da sessão aberta, sem o trecho em andamento.
@@ -687,6 +699,7 @@ impl Data {
                 subject,
                 day,
                 initial_seconds,
+                exercise,
             } => {
                 if initial_seconds > MAX_INITIAL_SECONDS {
                     return Err("O tempo inicial não pode passar de 24 horas.".into());
@@ -698,10 +711,25 @@ impl Data {
                 let day = day.unwrap_or(today);
                 validate_day(day)?;
                 let studied_on = (day != today).then_some(today);
-                let session = self.add_session(day, subject, initial_seconds, studied_on)?;
+                if let Some(id) = exercise {
+                    self.exercise_of(id, subject)?;
+                }
+                // Ao começar por um exercício, os minutos já estudados pertencem a ele.
+                let other = if exercise.is_some() {
+                    0
+                } else {
+                    initial_seconds
+                };
+                let session = self.add_session(day, subject, other, studied_on)?;
+                if let (Some(exercise), Some(session)) = (exercise, self.sessions.last_mut()) {
+                    session.attempts.push(Attempt {
+                        exercise,
+                        seconds: initial_seconds,
+                    });
+                }
                 self.active = Some(Active {
                     session,
-                    attempt: None,
+                    attempt: exercise.map(|_| 0),
                     started: Some(now.timestamp()),
                 });
             }
@@ -724,6 +752,7 @@ impl Data {
                 id,
                 note: value,
                 next_subject,
+                next_exercise,
             } => {
                 let note = value.trim();
                 validate_session_note(note)?;
@@ -752,6 +781,7 @@ impl Data {
                             subject,
                             day: previous.studied_on.map(|_| previous.day),
                             initial_seconds: 0,
+                            exercise: next_exercise,
                         },
                         now,
                         elapsed,
@@ -1427,6 +1457,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 120,
+                exercise: None,
             },
             now,
             None,
@@ -1478,6 +1509,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 0,
+                exercise: None,
             },
             now,
             None,
@@ -1489,6 +1521,7 @@ mod tests {
                     subject: 1,
                     day: None,
                     initial_seconds: 0,
+                    exercise: None,
                 },
                 now,
                 Some(0)
@@ -1591,6 +1624,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 0,
+                exercise: None,
             },
             now + Duration::days(1),
             None,
@@ -1651,6 +1685,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 0,
+                exercise: None,
             },
             now,
             None,
@@ -1754,6 +1789,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 0,
+                exercise: None,
             },
             now,
             None,
@@ -1790,6 +1826,7 @@ mod tests {
                     subject: 1,
                     day: None,
                     initial_seconds: MAX_INITIAL_SECONDS + 1,
+                    exercise: None,
                 },
                 now,
                 None,
@@ -1802,6 +1839,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: MAX_INITIAL_SECONDS,
+                exercise: None,
             },
             now,
             None,
@@ -1854,6 +1892,7 @@ mod tests {
                     subject: 1,
                     day: Some(day),
                     initial_seconds: 240,
+                    exercise: None,
                 },
                 now,
                 None,
@@ -1876,6 +1915,7 @@ mod tests {
                 id: data.sessions[1].id,
                 note: "Escalas".into(),
                 next_subject: Some(2),
+                next_exercise: None,
             },
             now + Duration::minutes(7),
             None,
@@ -1916,6 +1956,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 20,
+                exercise: None,
             },
             now,
             None,
@@ -2008,6 +2049,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 0,
+                exercise: None,
             },
             now,
             None,
@@ -2197,6 +2239,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 420,
+                exercise: None,
             },
             now,
             None,
@@ -2252,6 +2295,7 @@ mod tests {
                 id: 2,
                 note: "x".repeat(1000),
                 next_subject: None,
+                next_exercise: None,
             },
             now,
             None,
@@ -2264,6 +2308,7 @@ mod tests {
                     id: 2,
                     note: "x".repeat(1001),
                     next_subject: None,
+                    next_exercise: None,
                 },
                 now,
                 None,
@@ -2280,6 +2325,7 @@ mod tests {
                 id: 2,
                 note: String::new(),
                 next_subject: None,
+                next_exercise: None,
             },
             now,
             None,
@@ -2294,6 +2340,7 @@ mod tests {
                     id: 99,
                     note: "não salvar".into(),
                     next_subject: None,
+                    next_exercise: None,
                 },
                 now,
                 None,
@@ -2306,6 +2353,7 @@ mod tests {
                 subject: 1,
                 day: None,
                 initial_seconds: 0,
+                exercise: None,
             },
             now,
             None,
@@ -2318,6 +2366,7 @@ mod tests {
                     id: 3,
                     note: "não salvar".into(),
                     next_subject: None,
+                    next_exercise: None,
                 },
                 now,
                 Some(0),
@@ -2330,6 +2379,7 @@ mod tests {
                 id: 2,
                 note: "Editada durante outra sessão".into(),
                 next_subject: None,
+                next_exercise: None,
             },
             now,
             Some(0),
@@ -2391,6 +2441,7 @@ mod tests {
                     id: 4,
                     note: "não salvar".into(),
                     next_subject: Some(99),
+                    next_exercise: None,
                 },
                 now,
                 None,
@@ -2403,6 +2454,7 @@ mod tests {
                     id: 4,
                     note: "não salvar".into(),
                     next_subject: Some(1),
+                    next_exercise: None,
                 },
                 now,
                 None,
@@ -2416,6 +2468,7 @@ mod tests {
                 id: 4,
                 note: "  Revisão de álgebra  ".into(),
                 next_subject: Some(2),
+                next_exercise: None,
             },
             next_start,
             None,
@@ -2449,6 +2502,7 @@ mod tests {
                     id: 4,
                     note: "não duplicar".into(),
                     next_subject: Some(2),
+                    next_exercise: None,
                 },
                 next_start,
                 Some(1),
@@ -2456,6 +2510,51 @@ mod tests {
             .is_err());
         assert_eq!(serde_json::to_value(&data).unwrap(), before_duplicate);
         assert_eq!(data.sessions.len(), 3);
+        data.validate().unwrap();
+    }
+
+    #[test]
+    fn starts_and_switches_directly_to_an_exercise() {
+        let now = Local.with_ymd_and_hms(2026, 12, 25, 10, 0, 0).unwrap();
+        let day = now.date_naive();
+        let mut data = Data::default();
+        for name in ["Canto", "Programação"] {
+            data.apply(Action::Subject { name: name.into() }, now, None)
+                .unwrap();
+        }
+        for (subject, title) in [(1, "Escalas"), (2, "Testes")] {
+            let action = Action::Exercise {
+                day,
+                subject,
+                title: title.into(),
+            };
+            data.apply(action, now, None).unwrap();
+        }
+        let start = |exercise| Action::Start {
+            subject: 1,
+            day: None,
+            initial_seconds: 300,
+            exercise: Some(exercise),
+        };
+        assert!(data.clone().apply(start(4), now, None).is_err());
+        data.apply(start(3), now, None).unwrap();
+        assert_eq!(data.open_session(), Some(("Canto", 300)));
+        data.apply(Action::Finish, now, Some(60)).unwrap();
+        assert_eq!(data.open_session(), None);
+        assert_eq!(data.sessions[0].other, 0);
+        assert_eq!(data.sessions[0].attempts[0].seconds, 360);
+
+        let switch = |next_exercise| Action::SaveSessionNote {
+            id: 5,
+            note: String::new(),
+            next_subject: Some(2),
+            next_exercise: Some(next_exercise),
+        };
+        assert!(data.clone().apply(switch(3), now, None).is_err());
+        data.apply(switch(4), now, None).unwrap();
+        data.apply(Action::Pause, now, Some(90)).unwrap();
+        assert_eq!(data.sessions[1].attempts[0].exercise, 4);
+        assert_eq!(data.open_session(), Some(("Programação", 90)));
         data.validate().unwrap();
     }
 }

@@ -9,10 +9,12 @@ export function StudySubjects({
   timeBySubject,
   day,
   today,
-  sessionOpen,
+  current,
+  switchBlock,
   add,
   editGoal,
   start,
+  switchTo,
   move,
 }: {
   subjects: Subject[];
@@ -20,10 +22,12 @@ export function StudySubjects({
   timeBySubject: Map<number, number>;
   day: Day;
   today: Day;
-  sessionOpen: boolean;
+  current?: number;
+  switchBlock: string;
   add: () => void;
   editGoal: (subject: Subject) => void;
   start: (id: number, opener: HTMLButtonElement) => void;
+  switchTo: (id: number, opener: HTMLButtonElement) => void;
   move: (id: number, before: number | null) => Promise<boolean>;
 }) {
   const list = useRef<HTMLUListElement>(null);
@@ -99,6 +103,11 @@ export function StudySubjects({
           Nova matéria
         </button>
       </div>
+      {switchBlock && (
+        <p className="muted" id="switch-block">
+          {switchBlock}
+        </p>
+      )}
       {!subjects.length && <p className="muted">Adicione uma matéria para começar a cronometrar.</p>}
       <ul className="subject-list" role="list" ref={list} data-dragging={!!drag || undefined}>
         {subjects.map((subject, index) => {
@@ -199,15 +208,29 @@ export function StudySubjects({
                 )}
               </div>
               <strong className={`subject-time figures${time === 0 ? ' muted' : ''}`}>{duration(time)}</strong>
-              <button
-                type="button"
-                className="subject-start"
-                disabled={sessionOpen}
-                aria-label={`${startLabel} sessão de ${subject.name}`}
-                onClick={(event) => start(subject.id, event.currentTarget)}
-              >
-                {startLabel}
-              </button>
+              {current === subject.id ? (
+                <span className="start-current">Atual</span>
+              ) : current === undefined ? (
+                <button
+                  type="button"
+                  className="subject-start"
+                  aria-label={`${startLabel} sessão de ${subject.name}`}
+                  onClick={(event) => start(subject.id, event.currentTarget)}
+                >
+                  {startLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="subject-start"
+                  disabled={!!switchBlock}
+                  aria-label={`Trocar para ${subject.name}`}
+                  aria-describedby={switchBlock ? 'switch-block' : undefined}
+                  onClick={(event) => switchTo(subject.id, event.currentTarget)}
+                >
+                  Trocar
+                </button>
+              )}
             </li>
           );
         })}
