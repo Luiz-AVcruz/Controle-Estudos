@@ -21,6 +21,8 @@ use std::io::Cursor;
 
 const LIMIT: usize = 512 * 1024 * 1024;
 const DB_NAME: &str = "horas.sqlite3";
+// Aumente a cada campo novo no estado salvo. Uma versão anterior do app descartaria o que não conhece.
+const DB_VERSION: i32 = 3;
 
 fn io_error(error: std::io::Error) -> String {
     format!("Falha ao acessar os arquivos do Horas: {error}")
@@ -43,16 +45,31 @@ pub fn open(path: &Path) -> Result<Data> {
                 .map_err(db_error)?;
             version = 1;
         }
-        1 | 2 => {}
-        _ => return Err("Banco inválido ou versão incompatível.".into()),
+        _ => check_version(version)?,
     }
     if version == 1 {
         connection
             .execute_batch(include_str!("../migrations/002.sql"))
             .map_err(db_error)?;
+        version = 2;
+    }
+    if version == 2 {
+        connection
+            .execute_batch(include_str!("../migrations/003.sql"))
+            .map_err(db_error)?;
     }
     drop(connection);
     read(path)
+}
+
+fn check_version(version: i32) -> Result<()> {
+    match version {
+        1..=DB_VERSION => Ok(()),
+        _ if version > DB_VERSION => {
+            Err("Os dados foram gravados por uma versão mais nova do Horas. Atualize o app.".into())
+        }
+        _ => Err("Banco inválido ou versão incompatível.".into()),
+    }
 }
 
 fn read(path: &Path) -> Result<Data> {
@@ -64,9 +81,7 @@ fn inspect(path: &Path) -> Result<(Data, i32, BTreeSet<NaiveDate>)> {
     let version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(db_error)?;
-    if !matches!(version, 1 | 2) {
-        return Err("Banco inválido ou versão incompatível.".into());
-    }
+    check_version(version)?;
     let json: String = connection
         .query_row("SELECT data FROM app_state WHERE id=1", [], |row| {
             row.get(0)
@@ -74,7 +89,7 @@ fn inspect(path: &Path) -> Result<(Data, i32, BTreeSet<NaiveDate>)> {
         .map_err(db_error)?;
     let data: Data = serde_json::from_str(&json).map_err(|_| "Dados do Horas inválidos.")?;
     data.validate()?;
-    let days = if version == 2 {
+    let days = if version >= 2 {
         reviews::validate_reviews(&connection)?
     } else {
         BTreeSet::new()
@@ -97,11 +112,11 @@ fn open_readonly(path: &Path) -> Result<Connection> {
     Ok(connection)
 }
 
-fn require_v2(connection: &Connection) -> Result<()> {
+fn require_current(connection: &Connection) -> Result<()> {
     let version: i32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(db_error)?;
-    if version != 2 {
+    if version != DB_VERSION {
         return Err("O banco precisa ser aberto antes de acessar as revisões.".into());
     }
     Ok(())
@@ -185,7 +200,7 @@ pub fn restore(
     transaction
         .execute("DELETE FROM study_reviews", [])
         .map_err(db_error)?;
-    if source_version == 2 {
+    if source_version >= 2 {
         reviews::copy_reviews(&source, &transaction, &days)?;
     }
     transaction.commit().map_err(db_error)?;
@@ -285,7 +300,46 @@ mod tests {
         let version: i32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, DB_VERSION);
+    }
+
+    #[test]
+    fn migrates_v2_with_reviews_and_refuses_a_newer_database() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join(DB_NAME);
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch(include_str!("../migrations/001.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../migrations/002.sql"))
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO study_reviews(day,note,next_step) VALUES ('2026-12-11','Resumo','')",
+                [],
+            )
+            .unwrap();
+        let archive = backup(&db, &temp.path().join("backups")).unwrap();
+
+        open(&db).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        assert_eq!(review(&db, day).unwrap().note, "Resumo");
+        let (_, days) = restore(
+            &db,
+            &temp.path().join("before"),
+            fs::File::open(archive).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(days, BTreeSet::from([day]));
+
+        connection
+            .pragma_update(None, "user_version", DB_VERSION + 1)
+            .unwrap();
+        drop(connection);
+        let before = fs::read(&db).unwrap();
+        assert!(open(&db).unwrap_err().contains("mais nova"));
+        assert_eq!(fs::read(&db).unwrap(), before);
     }
 
     #[test]

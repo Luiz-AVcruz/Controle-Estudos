@@ -87,21 +87,21 @@ pub enum AudioChange<'a> {
 
 pub fn review_days(path: &std::path::Path) -> Result<BTreeSet<NaiveDate>> {
     let connection = super::open_readonly(path)?;
-    super::require_v2(&connection)?;
+    super::require_current(&connection)?;
     validate_reviews(&connection)
 }
 
 pub fn review(path: &std::path::Path, day: NaiveDate) -> Result<Review> {
     validate_day(day)?;
     let connection = super::open_readonly(path)?;
-    super::require_v2(&connection)?;
+    super::require_current(&connection)?;
     read_review(&connection, day)
 }
 
 pub fn review_audio(path: &std::path::Path, day: NaiveDate) -> Result<Option<Vec<u8>>> {
     validate_day(day)?;
     let connection = super::open_readonly(path)?;
-    super::require_v2(&connection)?;
+    super::require_current(&connection)?;
     read_audio(&connection, day)
 }
 
@@ -124,7 +124,7 @@ pub fn save_review(
     };
 
     let mut connection = Connection::open(path).map_err(db_error)?;
-    super::require_v2(&connection)?;
+    super::require_current(&connection)?;
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
