@@ -493,7 +493,7 @@ small {
 .subject {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 5.7rem auto;
+  grid-template-columns: minmax(0, 1fr) 5.7rem auto auto;
   align-items: center;
   gap: 0.25rem 0.65rem;
   padding: 0.62rem 0;
@@ -501,7 +501,17 @@ small {
   overflow-wrap: anywhere;
 }
 .subject:has(.subject-grip) {
-  grid-template-columns: auto minmax(0, 1fr) 5.7rem auto;
+  grid-template-columns: auto minmax(0, 1fr) 5.7rem auto auto;
+}
+.subject > .item-menu:last-child {
+  margin-inline-start: -0.4rem;
+}
+.archived-subjects {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--rule);
+}
+.archived-subjects summary {
+  color: var(--muted);
 }
 .subject[data-dragging] {
   opacity: 0.5;
@@ -1137,10 +1147,10 @@ summary:hover {
 }
 @media (max-width: 430px) {
   .subject {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
   }
   .subject:has(.subject-grip) {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   }
   .subject-time {
     max-width: 3.4rem;

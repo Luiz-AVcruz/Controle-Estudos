@@ -14,6 +14,7 @@ import type { GoalScope } from './goal-fields';
 import { StudySubjects } from './study-subjects';
 import type { DayReview } from './review-export';
 import {
+  openSubjects,
   MAX_DAY,
   MIN_DAY,
   clampDay,
@@ -54,6 +55,7 @@ type Editor =
   | { kind: 'goal'; subject?: Subject; day: Day; scope: GoalScope }
   | { kind: 'subject' | 'exercise' | 'reuse'; day: Day }
   | TaskEditor
+  | { kind: 'rename_subject' | 'archive_subject'; subject: Subject }
   | { kind: 'delete_exercise'; day: Day; id: number; title: string }
   | { kind: 'rename_exercise' | 'move_exercise'; id: number; day: Day; title: string }
   | ({ kind: 'confirm_study_day'; day: Day } & Start)
@@ -68,6 +70,8 @@ type Action =
   | { type: 'daily_goal_override'; day: Day; minutes: number | null }
   | { type: 'goal_schedule'; subject?: number; month?: Day; weekdays: number[] | null }
   | { type: 'move_subject'; id: number; before: number | null }
+  | { type: 'rename_subject'; id: number; name: string }
+  | { type: 'archive_subject' | 'restore_subject'; id: number }
   | OrganizationAction
   | TaskSubmission
   | TaskToggle
@@ -134,6 +138,7 @@ function App() {
   const locked = useRef(false);
   const dayHeading = useRef<HTMLHeadingElement>(null);
   const timerHeading = useRef<HTMLHeadingElement>(null);
+  const subjectHeading = useRef<HTMLHeadingElement>(null);
   const exerciseHeading = useRef<HTMLHeadingElement>(null);
   const taskHeading = useRef<HTMLHeadingElement>(null);
   const sessionsHeading = useRef<HTMLHeadingElement>(null);
@@ -343,7 +348,10 @@ function App() {
       : selected !== nextDay
         ? 'Finalize a sessão aberta para estudar nesta data.'
         : '';
-  const reusable = data.exercises.filter((e) => !dayExercises.includes(e));
+  const subjects = openSubjects(data);
+  const reusable = data.exercises.filter(
+    (e) => !dayExercises.includes(e) && subjects.some((subject) => subject.id === e.subject),
+  );
   const deleting =
     editor?.kind === 'delete_category' ||
     editor?.kind === 'delete_task' ||
@@ -460,6 +468,12 @@ function App() {
       case 'subject':
         action = { type: 'subject', name: title };
         break;
+      case 'rename_subject':
+        action = { type: 'rename_subject', id: editor.subject.id, name: title };
+        break;
+      case 'archive_subject':
+        action = { type: 'archive_subject', id: editor.subject.id };
+        break;
       case 'exercise':
         action = { type: 'exercise', day: editor.day, subject: Number(get('subject')), title };
         break;
@@ -538,6 +552,7 @@ function App() {
     if (!(await act(action))) return false;
     dialog.current?.close();
     if (editor.kind === 'delete_session') sessionsHeading.current?.focus();
+    if (editor.kind === 'archive_subject') subjectHeading.current?.focus();
     if (editor.kind === 'delete_exercise' || editor.kind === 'move_exercise') exerciseHeading.current?.focus();
     if (
       editor.kind === 'end_routine' ||
@@ -829,7 +844,9 @@ function App() {
                     switchSubject={(subject) => openEditor({ kind: 'switch_subject', subject })}
                   />
                   <StudySubjects
-                    subjects={data.subjects}
+                    subjects={subjects}
+                    archived={data.subjects.filter((subject) => subject.archived)}
+                    heading={subjectHeading}
                     goalTasks={goalTasks}
                     timeBySubject={timeBySubject}
                     day={selected}
@@ -860,6 +877,11 @@ function App() {
                     start={(subject, opener) => requestStart({ subject }, opener)}
                     switchTo={(subject, opener) => requestSwitch({ subject }, opener)}
                     move={(id, before) => act({ type: 'move_subject', id, before })}
+                    rename={(subject) => openEditor({ kind: 'rename_subject', subject })}
+                    archive={(subject) => openEditor({ kind: 'archive_subject', subject })}
+                    restore={async (id) => {
+                      if (await act({ type: 'restore_subject', id })) subjectHeading.current?.focus();
+                    }}
                   />
                 </div>
                 <div className="surface desk-lists">
@@ -868,7 +890,7 @@ function App() {
                       <h3 id="desk-exercises" ref={exerciseHeading} tabIndex={-1}>
                         Exercícios
                       </h3>
-                      {data.subjects.length > 0 && (
+                      {subjects.length > 0 && (
                         <div className="inline">
                           {reusable.length > 0 && (
                             <button
@@ -891,7 +913,7 @@ function App() {
                     </div>
                     {!dayExercises.length && (
                       <p className="muted">
-                        {data.subjects.length
+                        {subjects.length
                           ? 'Nenhum exercício planejado.'
                           : 'Adicione uma matéria para criar exercícios.'}
                       </p>
@@ -933,7 +955,8 @@ function App() {
                             {currentExercise === exercise.id ? (
                               <span className="start-current">Atual</span>
                             ) : (
-                              !exercise.done && (
+                              !exercise.done &&
+                              subjects.some((subject) => subject.id === exercise.subject) && (
                                 <button
                                   type="button"
                                   className="subject-start"
@@ -1088,6 +1111,8 @@ function App() {
                   : 'Meta geral do dia'
                 : {
                     subject: 'Nova matéria',
+                    rename_subject: 'Renomear matéria',
+                    archive_subject: 'Arquivar matéria?',
                     exercise: 'Novo exercício',
                     reuse: 'Reaproveitar exercício',
                     skip_routine: 'Retirar deste dia?',
@@ -1149,7 +1174,7 @@ function App() {
                     <p>A próxima sessão também conta para {dayLabel(current.day)}.</p>
                   )}
                   {!editor.next ? (
-                    <Subjects subjects={data.subjects.filter((subject) => subject.id !== editor.subject)} />
+                    <Subjects subjects={subjects.filter((subject) => subject.id !== editor.subject)} />
                   ) : (
                     editor.next.exercise !== undefined && (
                       <p>
@@ -1190,6 +1215,25 @@ function App() {
                     {duration(sessionTime(editor.session))}
                   </p>
                   <p>O tempo da sessão e de suas tentativas será excluído.</p>
+                </>
+              ) : editor.kind === 'rename_subject' ? (
+                <>
+                  <label>
+                    Nome
+                    <input name="title" maxLength={160} defaultValue={editor.subject.name} required />
+                  </label>
+                  <p className="muted">O nome muda em todas as datas e no Histórico.</p>
+                </>
+              ) : editor.kind === 'archive_subject' ? (
+                <>
+                  <p>
+                    <strong>{editor.subject.name}</strong> sai da lista. O tempo estudado continua no Histórico e no
+                    Acompanhamento.
+                  </p>
+                  <p>
+                    As metas da matéria terminam hoje e os exercícios pendentes saem do plano. Ao reativar, defina tudo
+                    de novo.
+                  </p>
                 </>
               ) : editor.kind === 'delete_category' ? (
                 <p>Excluir “{editor.title}”? Os afazeres ficarão sem categoria.</p>
@@ -1242,7 +1286,7 @@ function App() {
               ) : editor.kind === 'manual' ? (
                 <>
                   <p className="muted">{fullDayLabel(editor.day)}</p>
-                  <Subjects subjects={data.subjects} />
+                  <Subjects subjects={subjects} />
                   <label>
                     Minutos
                     <input name="minutes" type="number" min="1" max="44640" required />
@@ -1323,7 +1367,7 @@ function App() {
                     Nome
                     <input name="title" maxLength={160} required />
                   </label>
-                  {editor.kind === 'exercise' && <Subjects subjects={data.subjects} />}
+                  {editor.kind === 'exercise' && <Subjects subjects={subjects} />}
                 </>
               )}
               {error && (
@@ -1371,15 +1415,17 @@ function App() {
                       ? 'Iniciar sessão'
                       : editor.kind === 'switch_subject'
                         ? 'Encerrar e continuar'
-                        : editor.kind === 'reuse'
-                          ? 'Incluir no dia'
-                          : editor.kind === 'manual'
-                            ? 'Registrar'
-                            : editor.kind === 'goal'
-                              ? 'Salvar meta'
-                              : editor.kind === 'task'
-                                ? 'Adicionar'
-                                : 'Salvar'}
+                        : editor.kind === 'archive_subject'
+                          ? 'Arquivar'
+                          : editor.kind === 'reuse'
+                            ? 'Incluir no dia'
+                            : editor.kind === 'manual'
+                              ? 'Registrar'
+                              : editor.kind === 'goal'
+                                ? 'Salvar meta'
+                                : editor.kind === 'task'
+                                  ? 'Adicionar'
+                                  : 'Salvar'}
                   </button>
                 </div>
               )}

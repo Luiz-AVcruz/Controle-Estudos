@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
 import { Form } from './form';
-import { localToday, dayLabel, duration, sessionTime, type Session, type Data, type Day } from './study';
+import { openSubjects, localToday, dayLabel, duration, sessionTime, type Session, type Data, type Day } from './study';
 
 export type TimerAction =
   | { type: 'select'; exercise: number | null }
@@ -132,7 +132,7 @@ export function StudyTimer({
   const active = data.active;
   const currentAttempt = active?.attempt != null ? current?.attempts[active.attempt] : undefined;
   const elapsed = current ? sessionTime(current, active, live) : 0;
-  const startToggle = data.subjects.length > 0 && (
+  const startToggle = openSubjects(data).length > 0 && (
     <label className="timer-switch">
       <input
         type="checkbox"
@@ -239,7 +239,7 @@ export function StudyTimer({
                     {running ? 'Pausar' : 'Retomar'}
                   </button>
                   <button onClick={finish}>Finalizar</button>
-                  {data.subjects.length > 1 && (
+                  {openSubjects(data).length > 1 && (
                     <button
                       className="text-action"
                       onClick={(event) => {

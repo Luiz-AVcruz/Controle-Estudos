@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react';
-import type { PointerEvent } from 'react';
+import type { PointerEvent, RefObject } from 'react';
+import { ItemMenu } from './planned-items';
 import { dailyGoalLabel, dailyGoalStatus, duration, studyDayAction } from './study';
 import type { GoalTask, Day, Subject } from './study';
 
 export function StudySubjects({
   subjects,
+  archived,
+  heading,
   goalTasks,
   timeBySubject,
   day,
@@ -16,8 +19,13 @@ export function StudySubjects({
   start,
   switchTo,
   move,
+  rename,
+  archive,
+  restore,
 }: {
   subjects: Subject[];
+  archived: Subject[];
+  heading: RefObject<HTMLHeadingElement | null>;
   goalTasks: GoalTask[];
   timeBySubject: Map<number, number>;
   day: Day;
@@ -29,6 +37,9 @@ export function StudySubjects({
   start: (id: number, opener: HTMLButtonElement) => void;
   switchTo: (id: number, opener: HTMLButtonElement) => void;
   move: (id: number, before: number | null) => Promise<boolean>;
+  rename: (subject: Subject) => void;
+  archive: (subject: Subject) => void;
+  restore: (id: number) => void;
 }) {
   const list = useRef<HTMLUListElement>(null);
   const pointer = useRef<{ id: number; subject: number; x: number; y: number } | undefined>(undefined);
@@ -98,7 +109,9 @@ export function StudySubjects({
   return (
     <section className="surface desk-subjects" aria-labelledby="desk-subjects">
       <div className="between surface-head">
-        <h3 id="desk-subjects">Matérias</h3>
+        <h3 id="desk-subjects" ref={heading} tabIndex={-1}>
+          Matérias
+        </h3>
         <button type="button" className="text-action add-action" onClick={add}>
           Nova matéria
         </button>
@@ -231,10 +244,39 @@ export function StudySubjects({
                   Trocar
                 </button>
               )}
+              <ItemMenu
+                title={subject.name}
+                actions={[
+                  { label: 'Renomear', run: () => rename(subject) },
+                  current === subject.id
+                    ? { label: 'Finalize a sessão para arquivar' }
+                    : { label: 'Arquivar', run: () => archive(subject) },
+                ]}
+              />
             </li>
           );
         })}
       </ul>
+      {archived.length > 0 && (
+        <details className="archived-subjects">
+          <summary>{archived.length === 1 ? '1 matéria arquivada' : `${archived.length} matérias arquivadas`}</summary>
+          <ul className="report-lines">
+            {archived.map((subject) => (
+              <li className="between" key={subject.id}>
+                <span>{subject.name}</span>
+                <button
+                  type="button"
+                  className="text-action"
+                  aria-label={`Reativar ${subject.name}`}
+                  onClick={() => restore(subject.id)}
+                >
+                  Reativar
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {drag && draggedIndex !== -1 && (
         <div
           aria-hidden="true"

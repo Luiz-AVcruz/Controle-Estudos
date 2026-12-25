@@ -1,5 +1,5 @@
 export type Day = string;
-export type Subject = { id: number; name: string };
+export type Subject = { id: number; name: string; archived?: boolean };
 type Exercise = { id: number; subject: number; title: string; done: Day | null };
 type Attempt = { exercise: number; seconds: number };
 type DailyGoalDefault = { day: Day; minutes?: number; weekdays?: number[]; subject?: number; month?: Day };
@@ -71,6 +71,8 @@ export function duration(seconds: number) {
   if (secs || !parts.length) parts.push(`${secs}\u00a0s`);
   return parts.join(' ');
 }
+
+export const openSubjects = (data: Data) => data.subjects.filter((subject) => !subject.archived);
 
 /** Totais de período não precisam dos segundos a partir de um minuto. */
 export const totalDuration = (seconds: number) => duration(seconds < 60 ? seconds : Math.floor(seconds / 60) * 60);

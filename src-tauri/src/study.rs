@@ -34,6 +34,8 @@ pub struct Data {
 struct Subject {
     id: Id,
     name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    archived: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Goal {
@@ -132,6 +134,16 @@ pub enum Action {
     MoveSubject {
         id: Id,
         before: Option<Id>,
+    },
+    RenameSubject {
+        id: Id,
+        name: String,
+    },
+    ArchiveSubject {
+        id: Id,
+    },
+    RestoreSubject {
+        id: Id,
     },
     Goal {
         day: NaiveDate,
@@ -343,6 +355,64 @@ impl Data {
             .ok_or("Matéria não encontrada.".into())
     }
 
+    /// Matéria que ainda pode receber estudo, metas e exercícios.
+    fn open_subject(&self, id: Id) -> Result<()> {
+        self.subject(id)?;
+        if self.subjects.iter().any(|s| s.id == id && s.archived) {
+            return Err("Reative a matéria antes de usá-la.".into());
+        }
+        Ok(())
+    }
+
+    fn open_exercise(&self, id: Id) -> Result<()> {
+        let exercise = self
+            .exercises
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or("Exercício não encontrado.")?;
+        self.open_subject(exercise.subject)
+    }
+
+    fn subject_name(&self, value: String, id: Option<Id>) -> Result<String> {
+        let name = title(value)?;
+        let existing = self
+            .subjects
+            .iter()
+            .find(|s| Some(s.id) != id && s.name.to_lowercase() == name.to_lowercase());
+        match existing {
+            Some(subject) if subject.archived => {
+                Err("Já existe uma matéria arquivada com esse nome.".into())
+            }
+            Some(_) => Err("Essa matéria já existe.".into()),
+            None => Ok(name),
+        }
+    }
+
+    /// Encerra as metas da matéria sem alterar as dos dias anteriores.
+    fn end_subject_goals(&mut self, id: Id, today: NaiveDate) {
+        self.goals
+            .retain(|goal| goal.subject != id || goal.day < today);
+        self.daily_goal_defaults
+            .retain(|goal| goal.subject != Some(id) || goal.day < today);
+        for (month, weekdays) in [(None, Some([0; 7])), (today.with_day(1), None)] {
+            if self
+                .daily_goal_defaults
+                .iter()
+                .any(|goal| goal.subject == Some(id) && goal.month == month)
+            {
+                self.daily_goal_defaults.push(DailyGoalDefault {
+                    day: today,
+                    minutes: None,
+                    weekdays,
+                    subject: Some(id),
+                    month,
+                });
+            }
+        }
+        self.daily_goal_defaults.sort_by_key(|goal| goal.day);
+        self.clear_changed_goal_completions(Some(id), today);
+    }
+
     fn exercise_of(&self, id: Id, subject: Id) -> Result<()> {
         self.exercises
             .iter()
@@ -475,16 +545,51 @@ impl Data {
     ) -> Result<()> {
         match action {
             Action::Subject { name } => {
-                let name = title(name)?;
-                if self
-                    .subjects
-                    .iter()
-                    .any(|s| s.name.to_lowercase() == name.to_lowercase())
-                {
-                    return Err("Essa matéria já existe.".into());
-                }
+                let name = self.subject_name(name, None)?;
                 let id = self.id()?;
-                self.subjects.push(Subject { id, name });
+                self.subjects.push(Subject {
+                    id,
+                    name,
+                    archived: false,
+                });
+            }
+            Action::RenameSubject { id, name } => {
+                let name = self.subject_name(name, Some(id))?;
+                self.subjects
+                    .iter_mut()
+                    .find(|s| s.id == id)
+                    .ok_or("Matéria não encontrada.")?
+                    .name = name;
+            }
+            Action::ArchiveSubject { id } => {
+                self.open_subject(id)?;
+                let session = self.active.as_ref().map(|active| active.session);
+                if self
+                    .sessions
+                    .iter()
+                    .any(|s| Some(s.id) == session && s.subject == id)
+                {
+                    return Err("Finalize a sessão antes de arquivar a matéria.".into());
+                }
+                let today = now.date_naive();
+                self.end_subject_goals(id, today);
+                let exercises = &self.exercises;
+                self.planned.retain(|planned| {
+                    planned.day < today
+                        || !exercises.iter().any(|e| {
+                            e.id == planned.exercise && e.subject == id && e.done.is_none()
+                        })
+                });
+                for subject in self.subjects.iter_mut().filter(|s| s.id == id) {
+                    subject.archived = true;
+                }
+            }
+            Action::RestoreSubject { id } => {
+                self.subjects
+                    .iter_mut()
+                    .find(|s| s.id == id)
+                    .ok_or("Matéria não encontrada.")?
+                    .archived = false;
             }
             Action::GoalSchedule {
                 subject,
@@ -492,7 +597,7 @@ impl Data {
                 weekdays,
             } => {
                 if let Some(id) = subject {
-                    self.subject(id)?;
+                    self.open_subject(id)?;
                 }
                 let today = now.date_naive();
                 if let Some(month) = month {
@@ -580,7 +685,7 @@ impl Data {
                 subject,
                 minutes,
             } => {
-                self.subject(subject)?;
+                self.open_subject(subject)?;
                 validate_day(day)?;
                 if minutes.is_some_and(|minutes| minutes > MAX_GOAL_MINUTES) {
                     return Err("Use uma meta de até 1.440 minutos.".into());
@@ -600,7 +705,7 @@ impl Data {
                 subject,
                 title: value,
             } => {
-                self.subject(subject)?;
+                self.open_subject(subject)?;
                 let title = title(value)?;
                 let id = self.id()?;
                 self.exercises.push(Exercise {
@@ -625,10 +730,7 @@ impl Data {
                 day,
                 destination,
             } => {
-                let exists = self.exercises.iter().any(|exercise| exercise.id == id);
-                if !exists {
-                    return Err("Exercício não encontrado.".into());
-                }
+                self.open_exercise(id)?;
                 let source = self
                     .planned
                     .iter()
@@ -647,9 +749,7 @@ impl Data {
                 self.planned[source].day = destination;
             }
             Action::PlanExercise { day, id } => {
-                if !self.exercises.iter().any(|e| e.id == id) {
-                    return Err("Exercício não encontrado.".into());
-                }
+                self.open_exercise(id)?;
                 self.plan(day, id);
             }
             Action::UnplanExercise { day, id } => self
@@ -707,6 +807,7 @@ impl Data {
                 if self.active.is_some() {
                     return Err("Já existe uma sessão aberta.".into());
                 }
+                self.open_subject(subject)?;
                 let today = now.date_naive();
                 let day = day.unwrap_or(today);
                 validate_day(day)?;
@@ -1343,6 +1444,80 @@ mod tests {
         assert!(data
             .apply(uniform_goal(Some(1), MAX_GOAL_MINUTES + 1), reset, None)
             .is_err());
+    }
+
+    #[test]
+    fn archiving_a_subject_keeps_the_past_and_clears_what_is_ahead() {
+        let past = Local.with_ymd_and_hms(2026, 5, 4, 10, 0, 0).unwrap();
+        let now = Local.with_ymd_and_hms(2026, 5, 12, 10, 0, 0).unwrap();
+        let (before, today) = (past.date_naive(), now.date_naive());
+        let future = NaiveDate::from_ymd_opt(2026, 6, 3).unwrap();
+        let mut data = Data::default();
+        let subject = |name: &str| Action::Subject { name: name.into() };
+        data.apply(subject("Canto"), past, None).unwrap();
+        data.apply(subject("Inglês"), past, None).unwrap();
+        for month in [None, before.with_day(1), future.with_day(1)] {
+            let schedule = Action::GoalSchedule {
+                subject: Some(1),
+                month,
+                weekdays: Some([if month.is_some() { 40 } else { 30 }; 7]),
+            };
+            data.apply(schedule, past, None).unwrap();
+        }
+        let done = |day| Action::SetGoalCompletion {
+            day,
+            subject: Some(1),
+            done: true,
+        };
+        data.apply(done(before), past, None).unwrap();
+        data.apply(done(today), now, None).unwrap();
+        for day in [before, today, future] {
+            let exercise = Action::Exercise {
+                day,
+                subject: 1,
+                title: "Vocalize".into(),
+            };
+            data.apply(exercise, past, None).unwrap();
+        }
+        let start = || Action::Start {
+            subject: 1,
+            day: None,
+            initial_seconds: 0,
+            exercise: None,
+        };
+        data.apply(start(), now, None).unwrap();
+        let archive = || Action::ArchiveSubject { id: 1 };
+        assert!(data.apply(archive(), now, Some(60)).is_err());
+        data.apply(Action::Finish, now, Some(60)).unwrap();
+        data.apply(archive(), now, None).unwrap();
+
+        data.validate().unwrap();
+        assert_eq!(data.goal_minutes(before, Some(1)), Some(40));
+        assert_eq!(data.goal_minutes(today, Some(1)), Some(0));
+        assert_eq!(data.goal_minutes(future, Some(1)), Some(0));
+        assert_eq!(data.goal_completions.len(), 1);
+        assert_eq!(data.planned.len(), 1);
+        assert_eq!(data.exercises.len(), 3);
+        assert_eq!(data.sessions.len(), 1);
+        assert!(data.apply(start(), now, None).is_err());
+        assert!(data.apply(subject("canto"), now, None).is_err());
+
+        let saved = serde_json::to_string(&data).unwrap();
+        data = serde_json::from_str(&saved).unwrap();
+        assert!(data.subjects[0].archived);
+        let rename = |id, name: &str| Action::RenameSubject {
+            id,
+            name: name.into(),
+        };
+        assert!(data.apply(rename(2, "CANTO"), now, None).is_err());
+        data.apply(Action::RestoreSubject { id: 1 }, now, None)
+            .unwrap();
+        data.apply(rename(1, "canto lírico"), now, None).unwrap();
+        data.apply(rename(1, "Canto lírico"), now, None).unwrap();
+        assert_eq!(data.subjects[0].name, "Canto lírico");
+        data.apply(uniform_goal(Some(1), 20), now, None).unwrap();
+        assert_eq!(data.goal_minutes(today, Some(1)), Some(20));
+        data.apply(start(), now, None).unwrap();
     }
 
     #[test]

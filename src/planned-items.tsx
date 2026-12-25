@@ -13,6 +13,8 @@ export function PlannedItems<T extends { done: unknown }>({
   return [...pending, ...done].map(render);
 }
 
+type ItemAction = { label: string; run?: () => void };
+
 export function ItemActions({
   title,
   rename,
@@ -28,6 +30,17 @@ export function ItemActions({
   removeLabel: 'Excluir' | 'Retirar do dia' | 'Encerrar repetição';
   remove: () => void;
 }) {
+  const actions = [
+    { label: 'Editar', run: rename },
+    { label: 'Mover para outra data', run: move },
+    { label: 'Retirar deste dia', run: skip },
+    { label: removeLabel, run: remove },
+  ];
+  return <ItemMenu title={title} actions={actions.filter((action) => action.run)} />;
+}
+
+/** Uma ação sem função aparece desligada. */
+export function ItemMenu({ title, actions }: { title: string; actions: ItemAction[] }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
 
@@ -79,28 +92,19 @@ export function ItemActions({
         <span aria-hidden="true">···</span>
       </summary>
       <div ref={options} className="item-options" role="group" aria-label={`Ações para ${title}`}>
-        {(
-          [
-            ['Editar', rename],
-            ['Mover para outra data', move],
-            ['Retirar deste dia', skip],
-            [removeLabel, remove],
-          ] as const
-        ).map(
-          ([label, action]) =>
-            action && (
-              <button
-                key={label}
-                type="button"
-                onClick={() => {
-                  close();
-                  action();
-                }}
-              >
-                {label}
-              </button>
-            ),
-        )}
+        {actions.map(({ label, run }) => (
+          <button
+            key={label}
+            type="button"
+            disabled={!run}
+            onClick={() => {
+              close();
+              run?.();
+            }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
     </details>
   );

@@ -24,6 +24,7 @@ import {
   duration,
   fullDayLabel,
   monthLabel,
+  openSubjects,
   parseDayLabel,
   periodBuckets,
   periodRange,
@@ -838,8 +839,11 @@ export function Tracking({
   const pace = paces.get(subjectId ?? null);
   const comparison = comparisonLabel(data, range, period, today, report.studied, live, subjectId);
   const shown = report.subjects.filter((row) => row.studied || row.planned || row.completed);
-  const idle = report.subjects.filter((row) => !shown.includes(row));
+  const idle = report.subjects.filter((row) => !shown.includes(row) && !row.archived);
   const subject = data.subjects.find((s) => s.id === subjectId);
+  const openPaces = openSubjects(data).flatMap(({ id }) => paces.get(id) ?? []);
+  // Arquivar encerra a meta. O que ficou faltando não é mais uma pendência até hoje.
+  const goalDay = (archived?: boolean) => (archived ? range.end : today);
   const detail = subject && subjectStudy(data, range, subject.id, live);
   const exerciseNames = new Map(data.exercises.map((e) => [e.id, e.title]));
 
@@ -888,7 +892,7 @@ export function Tracking({
               <dd>{totalDuration(report.studied)}</dd>
               {comparison && <dd className="report-note">{comparison}</dd>}
             </div>
-            <GoalTotal title="Meta" pace={pace} range={range} today={today} />
+            <GoalTotal title="Meta" pace={pace} range={range} today={goalDay(subject.archived)} />
             <div>
               <dt>Dias de estudo</dt>
               <dd>{report.daysStudied}</dd>
@@ -977,10 +981,10 @@ export function Tracking({
                   <dd>{totalDuration(report.studied)}</dd>
                   {comparison && <dd className="report-note">{comparison}</dd>}
                 </div>
-                {pace || !paces.size ? (
+                {pace || !openPaces.length ? (
                   <GoalTotal title="Meta geral" pace={pace} range={range} today={today} />
                 ) : (
-                  <SubjectGoalsTotal paces={[...paces.values()]} range={range} today={today} />
+                  <SubjectGoalsTotal paces={openPaces} range={range} today={today} />
                 )}
                 <div>
                   <dt>Dias de estudo</dt>
@@ -1027,7 +1031,7 @@ export function Tracking({
                         <span className="metric-label" aria-hidden="true">
                           Meta
                         </span>
-                        <RowGoal pace={paces.get(row.id)} range={range} today={today} />
+                        <RowGoal pace={paces.get(row.id)} range={range} today={goalDay(row.archived)} />
                       </td>
                       <td role="cell">
                         <span className="metric-label" aria-hidden="true">
