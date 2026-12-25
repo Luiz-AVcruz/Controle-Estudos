@@ -10,7 +10,13 @@ mod study;
 use chrono::NaiveDate;
 use preferences::PreferencesState;
 use review_commands::ReviewEditor;
-use std::{collections::BTreeSet, fs::File, path::PathBuf, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Instant,
+};
 use study::{Action, Data, Result};
 use tauri::{
     menu::{Menu, MenuItem},
@@ -79,6 +85,10 @@ impl Store {
 }
 
 fn show_main(app: &AppHandle) {
+    // Sem os dados abertos, só o aviso de falha fica na tela.
+    if app.try_state::<App>().is_none() {
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -213,6 +223,18 @@ async fn restore(window: WebviewWindow) -> Result<Option<Snapshot>> {
     .map_err(|error| error.to_string())?
 }
 
+fn report_unavailable_data(app: &AppHandle, path: &Path, error: &str) {
+    let handle = app.clone();
+    app.dialog()
+        .message(format!(
+            "{error}\n\nO arquivo continua em {}. Para usar um backup, mova esse arquivo para outra pasta, abra o Horas e restaure em Configurações → Dados e backup.",
+            path.display()
+        ))
+        .title("O Horas não conseguiu abrir seus dados")
+        .kind(MessageDialogKind::Error)
+        .show(move |_| handle.exit(1));
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(ReviewEditor::default())
@@ -228,8 +250,15 @@ fn main() {
         .setup(|app| {
             let path = app.path().app_data_dir()?.join("horas.sqlite3");
             let backups = app.path().home_dir()?.join("Misc/Backups/Horas");
-            let data = storage::open(&path)?;
-            let review_days = storage::review_days(&path)?;
+            let opened =
+                storage::open(&path).and_then(|data| Ok((data, storage::review_days(&path)?)));
+            let (data, review_days) = match opened {
+                Ok(opened) => opened,
+                Err(error) => {
+                    report_unavailable_data(app.handle(), &path, &error);
+                    return Ok(());
+                }
+            };
             app.manage(App(Mutex::new(Store {
                 path,
                 data,
