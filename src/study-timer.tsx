@@ -53,6 +53,53 @@ const clock = (seconds: number) =>
     .map((value) => String(value).padStart(2, '0'))
     .join(':');
 
+/** Mantém a sessão à mão quando o cronômetro está fora da tela. */
+export function SessionBar({
+  subject,
+  exercise,
+  elapsed,
+  running,
+  interrupted,
+  timerState,
+  disabled,
+  toggle,
+  open,
+}: {
+  subject: string;
+  exercise?: string;
+  elapsed: number;
+  running: boolean;
+  interrupted: boolean;
+  timerState: string;
+  disabled: boolean;
+  toggle: () => void;
+  open: () => void;
+}) {
+  return (
+    <section className="session-bar" aria-label="Sessão aberta">
+      <button type="button" className="session-bar-open" title="Abrir o cronômetro" onClick={open}>
+        <strong>{subject}</strong>
+        {exercise && <small>{exercise}</small>}
+      </button>
+      <span className="session-state" data-state={interrupted ? 'interrupted' : running ? 'running' : 'paused'}>
+        {timerState}
+      </span>
+      <span className="session-bar-clock" role="timer" aria-label="Tempo da sessão">
+        {clock(elapsed)}
+      </span>
+      {interrupted ? (
+        <button type="button" onClick={open}>
+          Recuperar…
+        </button>
+      ) : (
+        <button type="button" className={running ? undefined : 'primary'} disabled={disabled} onClick={toggle}>
+          {running ? 'Pausar' : 'Retomar'}
+        </button>
+      )}
+    </section>
+  );
+}
+
 export function StudyTimer({
   data,
   current,

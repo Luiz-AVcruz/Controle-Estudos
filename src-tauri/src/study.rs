@@ -339,6 +339,15 @@ impl Data {
             .ok_or("Matéria não encontrada.".into())
     }
 
+    /// Matéria e segundos da sessão aberta, sem o trecho em andamento.
+    pub fn open_session(&self) -> Option<(&str, u64)> {
+        let active = self.active.as_ref()?;
+        let session = self.sessions.iter().find(|s| s.id == active.session)?;
+        let subject = self.subjects.iter().find(|s| s.id == session.subject)?;
+        let seconds = session.attempts.iter().map(|a| a.seconds).sum::<u64>() + session.other;
+        Some((&subject.name, seconds))
+    }
+
     fn goal_minutes(&self, day: NaiveDate, subject: Option<Id>) -> Option<u32> {
         let adjustment = match subject {
             Some(id) => self

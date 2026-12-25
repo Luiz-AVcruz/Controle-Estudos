@@ -19,10 +19,10 @@ use std::{
 };
 use study::{Action, Data, Result};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     webview::{PermissionKind, PermissionResponse},
-    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent, Wry,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
@@ -36,7 +36,13 @@ const SIGINT: i32 = 2;
 #[cfg(target_os = "linux")]
 const SIGTERM: i32 = 15;
 
+const TICK: std::time::Duration = std::time::Duration::from_secs(10);
+
 struct App(Mutex<Store>);
+
+// Itens do menu da bandeja que acompanham a sessão aberta.
+#[derive(Default)]
+struct SessionMenu(Mutex<Option<(MenuItem<Wry>, MenuItem<Wry>)>>);
 
 struct Store {
     path: PathBuf,
@@ -46,7 +52,7 @@ struct Store {
     review_days: BTreeSet<NaiveDate>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct Snapshot {
     data: Data,
     interrupted: bool,
@@ -63,15 +69,35 @@ impl Store {
         Ok(())
     }
 
+    fn interrupted(&self) -> bool {
+        let started = self.data.active.as_ref().and_then(|a| a.started);
+        started.is_some() && self.running.is_none()
+    }
+
+    /// Resumo da sessão para a janela e a bandeja, com a ação oferecida no menu.
+    fn session_status(&self) -> Option<(String, &'static str)> {
+        let (subject, seconds) = self.data.open_session()?;
+        let live = self.running.map_or(0, |start| start.elapsed().as_secs());
+        let minutes = (seconds + live) / 60;
+        let time = match (minutes / 60, minutes % 60) {
+            (0, minutes) => format!("{minutes} min"),
+            (hours, 0) => format!("{hours} h"),
+            (hours, minutes) => format!("{hours} h {minutes} min"),
+        };
+        let (state, action) = if self.interrupted() {
+            (" · interrompida", "Recuperar sessão…")
+        } else if self.running.is_some() {
+            ("", "Pausar")
+        } else {
+            (" · em pausa", "Retomar")
+        };
+        Some((format!("{subject} · {time}{state}"), action))
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             data: self.data.clone(),
-            interrupted: self
-                .data
-                .active
-                .as_ref()
-                .is_some_and(|a| a.started.is_some())
-                && self.running.is_none(),
+            interrupted: self.interrupted(),
             elapsed: self.running.map_or(0, |start| start.elapsed().as_secs()),
             today: chrono::Local::now().date_naive().to_string(),
             review_days: self.review_days.clone(),
@@ -89,6 +115,75 @@ impl Store {
         }
         self.data = data;
         Ok(self.snapshot())
+    }
+}
+
+/// Atualiza o título da janela e o menu da bandeja. Roda na thread principal para manter a ordem.
+fn refresh_session(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(state) = handle.try_state::<App>() else {
+            return;
+        };
+        let Ok(status) = state.0.lock().map(|store| store.session_status()) else {
+            return;
+        };
+        if let Some(window) = handle.get_webview_window("main") {
+            let title = status
+                .as_ref()
+                .map_or("Horas".into(), |(text, _)| format!("{text} · Horas"));
+            if window.title().is_ok_and(|current| current != title) {
+                let _ = window.set_title(&title);
+            }
+        }
+        let items = handle
+            .state::<SessionMenu>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|i| i.clone());
+        if let Some((summary, toggle)) = items {
+            let enabled = status.is_some();
+            let (text, action) = status.unwrap_or(("Nenhuma sessão aberta".into(), "Pausar"));
+            if summary.text().is_ok_and(|current| current != text) {
+                let _ = summary.set_text(text);
+            }
+            if toggle.text().is_ok_and(|current| current != action) {
+                let _ = toggle.set_text(action);
+            }
+            let _ = toggle.set_enabled(enabled);
+        }
+    });
+}
+
+/// Pausa ou retoma pela bandeja e devolve o novo estado à janela.
+fn toggle_session(app: &AppHandle) {
+    let result = {
+        let state = app.state::<App>();
+        let Ok(mut store) = state.0.lock() else {
+            return;
+        };
+        if store.interrupted() {
+            None
+        } else {
+            let action = if store.running.is_some() {
+                Action::Pause
+            } else {
+                Action::Resume
+            };
+            Some(store.apply(action))
+        }
+    };
+    match result {
+        None => show_main(app),
+        Some(Ok(snapshot)) => {
+            let _ = app.emit("session-changed", snapshot);
+            refresh_session(app);
+        }
+        Some(Err(error)) => {
+            show_main(app);
+            let _ = app.emit("close-error", error);
+        }
     }
 }
 
@@ -145,7 +240,10 @@ fn create_tray(app: &AppHandle) -> Result<()> {
     let build = || -> tauri::Result<()> {
         let open = MenuItem::with_id(app, "horas-open", "Abrir Horas", true, None::<&str>)?;
         let exit = MenuItem::with_id(app, "horas-quit", "Sair", true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&open, &exit])?;
+        let summary = MenuItem::new(app, "Nenhuma sessão aberta", false, None::<&str>)?;
+        let toggle = MenuItem::with_id(app, "horas-toggle", "Pausar", false, None::<&str>)?;
+        let separator = PredefinedMenuItem::separator(app)?;
+        let menu = Menu::with_items(app, &[&summary, &toggle, &separator, &open, &exit])?;
         let mut tray = TrayIconBuilder::with_id(TRAY_ID)
             .menu(&menu)
             .tooltip("Horas");
@@ -153,6 +251,10 @@ fn create_tray(app: &AppHandle) -> Result<()> {
             tray = tray.icon(icon.clone());
         }
         tray.build(app)?;
+        if let Ok(mut items) = app.state::<SessionMenu>().0.lock() {
+            *items = Some((summary, toggle));
+        }
+        refresh_session(app);
         Ok(())
     };
     build().map_err(|error| format!("Não foi possível abrir a bandeja. {error}"))
@@ -166,11 +268,14 @@ fn snapshot(app: State<App>, editor: State<ReviewEditor>) -> Result<Snapshot> {
 }
 
 #[tauri::command]
-fn apply(app: State<App>, action: Action) -> Result<Snapshot> {
-    app.0
+fn apply(handle: AppHandle, app: State<App>, action: Action) -> Result<Snapshot> {
+    let snapshot = app
+        .0
         .lock()
         .map_err(|_| "Estado indisponível.")?
-        .apply(action)
+        .apply(action)?;
+    refresh_session(&handle);
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -227,6 +332,7 @@ async fn restore(window: WebviewWindow) -> Result<Option<Snapshot>> {
         let (data, review_days) = storage::restore(&store.path, &store.backups, file)?;
         store.data = data;
         store.review_days = review_days;
+        refresh_session(window.app_handle());
         Ok(Some(store.snapshot()))
     })
     .await
@@ -248,6 +354,7 @@ fn report_unavailable_data(app: &AppHandle, path: &Path, error: &str) {
 fn main() {
     tauri::Builder::default()
         .manage(ReviewEditor::default())
+        .manage(SessionMenu::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main(app)
@@ -285,6 +392,12 @@ fn main() {
             }
             app.manage(prefs);
             preferences::schedule(app.handle().clone());
+            refresh_session(app.handle());
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(TICK);
+                refresh_session(&handle);
+            });
             #[cfg(target_os = "linux")]
             for signal in [SIGHUP, SIGINT, SIGTERM] {
                 let app = app.handle().clone();
@@ -309,6 +422,7 @@ fn main() {
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "horas-open" => show_main(app),
+            "horas-toggle" => toggle_session(app),
             "horas-quit" => {
                 if review_commands::request_dismiss(app) {
                     show_main(app);

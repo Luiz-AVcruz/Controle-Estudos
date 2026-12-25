@@ -1,7 +1,7 @@
 import { AlarmDialog } from './alarm';
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Form } from './form';
-import { StudyTimer, useStudyClock, type TimerAction } from './study-timer';
+import { SessionBar, StudyTimer, useStudyClock, type TimerAction } from './study-timer';
 import { createRoot } from 'react-dom/client';
 import { ItemActions, PlannedItems } from './planned-items';
 import { Settings, readPreference, readTheme } from './settings';
@@ -137,6 +137,9 @@ function App() {
   const taskHeading = useRef<HTMLHeadingElement>(null);
   const sessionsHeading = useRef<HTMLHeadingElement>(null);
   const focusDay = useRef(false);
+  const focusTimer = useRef(false);
+  const [timerVisible, setTimerVisible] = useState(true);
+  const sessionOpen = !!snapshot?.data.active;
   const tauri = window.__TAURI__;
 
   function receive(value: Snapshot) {
@@ -165,16 +168,32 @@ function App() {
       })
       .catch(() => {});
     const listener = tauri.event.listen<string>('close-error', (event) => setError(event.payload));
+    const session = tauri.event.listen<Snapshot>('session-changed', (event) => receive(event.payload));
     return () => {
       mounted = false;
-      void listener.then((remove) => remove()).catch(() => {});
+      for (const entry of [listener, session]) void entry.then((remove) => remove()).catch(() => {});
     };
   }, [tauri]);
+
+  useEffect(() => {
+    const timer = timerHeading.current?.closest('.timer');
+    if (view !== 'plan' || !sessionOpen || !timer) return;
+    const observer = new IntersectionObserver(([entry]) => setTimerVisible(entry.isIntersecting));
+    observer.observe(timer);
+    return () => {
+      observer.disconnect();
+      setTimerVisible(true);
+    };
+  }, [view, sessionOpen]);
 
   useLayoutEffect(() => {
     if ((view === 'plan' || view === 'tasks' || view === 'history') && focusDay.current) {
       focusDay.current = false;
       dayHeading.current?.focus();
+    }
+    if (view === 'plan' && focusTimer.current) {
+      focusTimer.current = false;
+      timerHeading.current?.focus();
     }
   }, [view]);
 
@@ -218,6 +237,14 @@ function App() {
     setDay(date);
     if (destination === 'history') setHistoryMode('sessions');
     setView(destination);
+  }
+
+  function openTimer() {
+    if (view === 'plan') timerHeading.current?.focus();
+    else {
+      focusTimer.current = true;
+      setView('plan');
+    }
   }
 
   function openCalendar(destination: 'plan' | 'tasks' | 'history') {
@@ -281,6 +308,8 @@ function App() {
   const selected = day ?? today;
   const active = data.active;
   const current = data.sessions.find((s) => s.id === active?.session);
+  const currentExercise = active?.attempt != null ? current?.attempts[active.attempt]?.exercise : undefined;
+  const exerciseTitle = (id?: number) => data.exercises.find((e) => e.id === id)?.title;
   const subjectName = (id: number) => data.subjects.find((s) => s.id === id)?.name ?? '';
   const {
     sessions: daySessions,
@@ -949,6 +978,19 @@ function App() {
           )}
         </div>
       </fieldset>
+      {current && (view !== 'plan' || !timerVisible) && (
+        <SessionBar
+          subject={subjectName(current.subject)}
+          exercise={exerciseTitle(currentExercise)}
+          elapsed={sessionTime(current, active, live)}
+          running={running}
+          interrupted={interrupted}
+          timerState={timerState}
+          disabled={busy}
+          toggle={() => void act({ type: running ? 'pause' : 'resume' })}
+          open={openTimer}
+        />
+      )}
       {review && (
         <DayReviewDialog
           day={review.day}
