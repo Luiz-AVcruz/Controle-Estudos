@@ -480,6 +480,39 @@
 .subject-report {
   margin-top: 0.95rem;
 }
+.report-overview .report-totals {
+  grid-template-columns: 1.6fr 1.6fr 1fr;
+  border-top: 0;
+  padding-top: 0;
+}
+.report-overview .report-time {
+  align-self: start;
+}
+.report-totals .report-note {
+  color: var(--muted);
+  font:
+    400 0.87rem/1.4 'Fira Sans',
+    system-ui,
+    sans-serif;
+  letter-spacing: normal;
+}
+.report-totals [data-pace='met'],
+.report-totals [data-pace='on_track'],
+.subject-totals [data-pace='met'],
+.subject-totals [data-pace='on_track'] {
+  color: var(--green);
+}
+.report-totals [data-pace='behind'],
+.subject-totals [data-pace='behind'] {
+  color: var(--amber);
+}
+.report-totals [data-pace='missed'],
+.subject-totals [data-pace='missed'] {
+  color: var(--error-ink);
+}
+.idle-subjects {
+  margin-top: 0.5rem;
+}
 .subject-totals {
   width: 100%;
   table-layout: fixed;
@@ -488,6 +521,12 @@
 }
 .subject-totals th:first-child {
   width: 26%;
+}
+.subject-totals th:nth-child(3) {
+  width: 24%;
+}
+.subject-totals th:nth-child(4) {
+  width: 13%;
 }
 .subject-totals th,
 .subject-totals td {

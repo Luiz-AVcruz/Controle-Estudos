@@ -14,10 +14,13 @@ import {
   defaultDailyGoal,
   dayStudy,
   firstOccurrence,
+  goalPace,
+  goalPaceLabel,
   parseDayLabel,
   parseTaskTime,
   periodBuckets,
   periodRange,
+  previousRange,
   scheduledGoalWeek,
   sessionBreakdown,
   sessionTime,
@@ -619,4 +622,47 @@ test('mover categorias respeita a posição das metas em dias sem estudo', () =>
   assert.deepEqual(categoryOrder(saved), moved);
   const hidden = categoryLayout(saved, [UNASSIGNED_GROUP, 7, 4]);
   assert.deepEqual(hidden, { ids: [7, 4], slots: [1, 0] });
+});
+
+test('period comparison uses the same stretch of the previous period', () => {
+  const week = periodRange('2026-12-25', 'week');
+  assert.deepEqual(previousRange(week, 'week', '2026-12-25'), { start: '2026-12-14', end: '2026-12-19' });
+  assert.deepEqual(previousRange(week, 'week', '2027-01-10'), { start: '2026-12-14', end: '2026-12-21' });
+  assert.equal(previousRange(week, 'week', '2026-12-20'), undefined);
+  const march = periodRange('2026-03-10', 'month');
+  assert.deepEqual(previousRange(march, 'month', '2026-03-10'), { start: '2026-02-01', end: '2026-02-11' });
+  assert.deepEqual(previousRange(march, 'month', '2026-03-31'), { start: '2026-02-01', end: '2026-03-01' });
+});
+
+test('goal pace counts only what was planned until today and respects manual completion', () => {
+  const [monday, tuesday, wednesday] = ['2026-12-21', '2026-12-22', '2026-12-23'];
+  const data = {
+    ...empty,
+    subjects: [
+      { id: 1, name: 'Canto' },
+      { id: 2, name: 'Programação' },
+    ],
+    daily_goal_defaults: [{ day: monday, subject: 1, minutes: 30 }],
+    goal_completions: [{ day: tuesday, subject: 1, minutes: 30 }],
+    sessions: [
+      { id: 3, day: monday, subject: 1, attempts: [], other: 1800 },
+      { id: 4, day: tuesday, subject: 1, attempts: [], other: 600 },
+      { id: 5, day: tuesday, subject: 2, attempts: [], other: 7200 },
+    ],
+  };
+  const range = periodRange(monday, 'week');
+  const at = (today, live = 0) => goalPace(data, range, today, live).get(1);
+  assert.deepEqual(at(tuesday), { planned: 12600, due: 3600, missing: 0, today: 0 });
+  assert.equal(goalPaceLabel(at(tuesday), range, tuesday), 'Em dia');
+  assert.deepEqual(at(wednesday), { planned: 12600, due: 5400, missing: 1800, today: 1800 });
+  assert.match(goalPaceLabel(at(wednesday), range, wednesday), /^Faltam 30.min hoje$/);
+  assert.match(goalPaceLabel(at('2026-12-24'), range, '2026-12-24'), /^Faltam 1.h até hoje$/);
+  assert.match(goalPaceLabel(at('2026-12-28'), range, '2026-12-28'), /^Faltaram 2.h 30.min$/);
+  assert.equal(goalPaceLabel(at('2026-12-20'), range, '2026-12-20'), 'Planejada');
+  assert.equal(goalPace(data, range, wednesday, 0).has(null), false);
+
+  data.active = { session: 4, attempt: null, started: 1 };
+  assert.equal(at(wednesday, 600).missing, 1800);
+  data.daily_goal_defaults.push({ day: monday, minutes: 60 });
+  assert.deepEqual(goalPace(data, range, tuesday, 0).get(null), { planned: 25200, due: 7200, missing: 0, today: 0 });
 });

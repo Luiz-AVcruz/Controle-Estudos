@@ -16,6 +16,9 @@ import {
   dailyGoal,
   dailyGoalLabel,
   goalMarked,
+  goalPace,
+  goalPaceLabel,
+  goalPaceStatus,
   dailyGoalStatus,
   dayStudy,
   duration,
@@ -24,6 +27,7 @@ import {
   parseDayLabel,
   periodBuckets,
   periodRange,
+  previousRange,
   rangeLabel,
   shift,
   shiftMonth,
@@ -33,8 +37,9 @@ import {
   studyReport,
   subjectStudy,
   sum,
+  totalDuration,
 } from './study';
-import type { Data, Day, Period } from './study';
+import type { Data, Day, GoalPace, Period } from './study';
 import './periods.css';
 
 const weekdays = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
@@ -739,6 +744,78 @@ function StudyChart({
   );
 }
 
+type Range = ReturnType<typeof periodRange>;
+
+function comparisonLabel(
+  data: Data,
+  range: Range,
+  period: Period,
+  today: Day,
+  studied: number,
+  live: number,
+  subject?: number,
+) {
+  const previous = previousRange(range, period, today);
+  if (!previous) return;
+  const before = studyReport(data, previous, live, subject).studied;
+  const [name, article] = period === 'week' ? ['semana', 'na'] : ['mês', 'no'];
+  const reference = `${article} ${name} anterior${range.end > today ? ' até este dia' : ''}`;
+  if (!before) return `Sem estudo ${reference}`;
+  const difference = studied - before;
+  if (Math.abs(difference) < 60) return `Igual ao tempo ${reference}`;
+  return `${totalDuration(Math.abs(difference))} a ${difference > 0 ? 'mais' : 'menos'} que ${reference}`;
+}
+
+function exerciseCount({ attempted, completed }: { attempted: number; completed: number }) {
+  const parts = [
+    attempted && `${attempted} ${attempted === 1 ? 'tentado' : 'tentados'}`,
+    completed && `${completed} ${completed === 1 ? 'concluído' : 'concluídos'}`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(', ') : '—';
+}
+
+function GoalTotal({ title, pace, range, today }: { title: string; pace?: GoalPace; range: Range; today: Day }) {
+  const partial = pace && pace.due > 0 && pace.due < pace.planned;
+  return (
+    <div>
+      <dt>{title}</dt>
+      <dd>{pace ? duration(pace.planned) : 'Sem meta'}</dd>
+      {pace && (
+        <dd className="report-note" data-pace={goalPaceStatus(pace, range, today)}>
+          {goalPaceLabel(pace, range, today)}
+        </dd>
+      )}
+      {partial && <dd className="report-note">{duration(pace.due)} previstos até hoje</dd>}
+    </div>
+  );
+}
+
+function SubjectGoalsTotal({ paces, range, today }: { paces: GoalPace[]; range: Range; today: Day }) {
+  const states = paces.map((pace) => goalPaceStatus(pace, range, today));
+  const good = states.filter((state) => ['met', 'on_track', 'today'].includes(state)).length;
+  const started = states.filter((state) => state !== 'planned').length;
+  return (
+    <div>
+      <dt>Metas por matéria</dt>
+      <dd>
+        {started
+          ? `${good} de ${started} ${range.end <= today ? 'cumpridas' : 'em dia'}`
+          : `${paces.length} planejadas`}
+      </dd>
+    </div>
+  );
+}
+
+function RowGoal({ pace, range, today }: { pace?: GoalPace; range: Range; today: Day }) {
+  if (!pace) return <span className="muted">Sem meta</span>;
+  return (
+    <>
+      {duration(pace.planned)}
+      <small data-pace={goalPaceStatus(pace, range, today)}>{goalPaceLabel(pace, range, today)}</small>
+    </>
+  );
+}
+
 export function Tracking({
   data,
   selected,
@@ -757,6 +834,11 @@ export function Tracking({
   const focusHeading = useRef(false);
   const range = periodRange(anchor, period);
   const report = studyReport(data, range, live, subjectId);
+  const paces = goalPace(data, range, today, live);
+  const pace = paces.get(subjectId ?? null);
+  const comparison = comparisonLabel(data, range, period, today, report.studied, live, subjectId);
+  const shown = report.subjects.filter((row) => row.studied || row.planned || row.completed);
+  const idle = report.subjects.filter((row) => !shown.includes(row));
   const subject = data.subjects.find((s) => s.id === subjectId);
   const detail = subject && subjectStudy(data, range, subject.id, live);
   const exerciseNames = new Map(data.exercises.map((e) => [e.id, e.title]));
@@ -803,23 +885,17 @@ export function Tracking({
           <dl className="report-totals">
             <div className="report-time">
               <dt>Tempo estudado</dt>
-              <dd>{duration(report.studied)}</dd>
+              <dd>{totalDuration(report.studied)}</dd>
+              {comparison && <dd className="report-note">{comparison}</dd>}
             </div>
-            <div>
-              <dt>Tempo planejado</dt>
-              <dd>{report.planned ? duration(report.planned) : 'Sem meta'}</dd>
-            </div>
+            <GoalTotal title="Meta" pace={pace} range={range} today={today} />
             <div>
               <dt>Dias de estudo</dt>
               <dd>{report.daysStudied}</dd>
             </div>
             <div>
-              <dt>Exercícios tentados</dt>
-              <dd>{report.attempted}</dd>
-            </div>
-            <div>
-              <dt>Exercícios concluídos</dt>
-              <dd>{report.completed}</dd>
+              <dt>Exercícios</dt>
+              <dd>{exerciseCount(report)}</dd>
             </div>
           </dl>
           <StudyChart range={range} period={period} timeByDay={report.timeByDay} />
@@ -833,7 +909,7 @@ export function Tracking({
                       {e.title}
                       {e.completed && <small>Concluído no período</small>}
                     </span>
-                    <strong className="figures">{duration(e.seconds)}</strong>
+                    <strong className="figures">{totalDuration(e.seconds)}</strong>
                   </li>
                 ))}
               </ul>
@@ -892,67 +968,103 @@ export function Tracking({
           </section>
         </>
       ) : (
-        <section className="surface subject-report" aria-labelledby="subjects-title">
-          <h3 id="subjects-title" ref={comparisonHeading} tabIndex={-1}>
-            Comparar matérias
-          </h3>
-          {report.subjects.length ? (
-            <table className="subject-totals" role="table" aria-labelledby="subjects-title">
-              <thead role="rowgroup">
-                <tr role="row">
-                  <th scope="col">Matéria</th>
-                  <th scope="col">Estudado</th>
-                  <th scope="col">Meta</th>
-                  <th scope="col">Dias de estudo</th>
-                  <th scope="col">Exercícios</th>
-                </tr>
-              </thead>
-              <tbody role="rowgroup">
-                {report.subjects.map((row) => (
-                  <tr role="row" key={row.id}>
-                    <th scope="row" role="rowheader">
+        <>
+          {report.subjects.length > 0 && (
+            <section className="surface report-overview" aria-label="Total do período">
+              <dl className="report-totals">
+                <div className="report-time">
+                  <dt>Tempo estudado</dt>
+                  <dd>{totalDuration(report.studied)}</dd>
+                  {comparison && <dd className="report-note">{comparison}</dd>}
+                </div>
+                {pace || !paces.size ? (
+                  <GoalTotal title="Meta geral" pace={pace} range={range} today={today} />
+                ) : (
+                  <SubjectGoalsTotal paces={[...paces.values()]} range={range} today={today} />
+                )}
+                <div>
+                  <dt>Dias de estudo</dt>
+                  <dd>{report.daysStudied}</dd>
+                </div>
+              </dl>
+              <StudyChart range={range} period={period} timeByDay={report.timeByDay} />
+            </section>
+          )}
+          <section className="surface subject-report" aria-labelledby="subjects-title">
+            <h3 id="subjects-title" ref={comparisonHeading} tabIndex={-1}>
+              Comparar matérias
+            </h3>
+            {!report.subjects.length && (
+              <p className="muted">Adicione uma matéria na tela Estudo para começar o acompanhamento.</p>
+            )}
+            {shown.length > 0 && (
+              <table className="subject-totals" role="table" aria-labelledby="subjects-title">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col">Matéria</th>
+                    <th scope="col">Estudado</th>
+                    <th scope="col">Meta</th>
+                    <th scope="col">Dias de estudo</th>
+                    <th scope="col">Exercícios</th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup">
+                  {shown.map((row) => (
+                    <tr role="row" key={row.id}>
+                      <th scope="row" role="rowheader">
+                        <button type="button" className="report-subject" onClick={() => showSubject(row.id)}>
+                          {row.name}
+                          <span aria-hidden="true"> ›</span>
+                        </button>
+                      </th>
+                      <td role="cell">
+                        <span className="metric-label" aria-hidden="true">
+                          Estudado
+                        </span>
+                        <strong className="figures">{totalDuration(row.studied)}</strong>
+                      </td>
+                      <td role="cell">
+                        <span className="metric-label" aria-hidden="true">
+                          Meta
+                        </span>
+                        <RowGoal pace={paces.get(row.id)} range={range} today={today} />
+                      </td>
+                      <td role="cell">
+                        <span className="metric-label" aria-hidden="true">
+                          Dias de estudo
+                        </span>
+                        {row.daysStudied}
+                      </td>
+                      <td role="cell">
+                        <span className="metric-label" aria-hidden="true">
+                          Exercícios
+                        </span>
+                        {exerciseCount(row)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {idle.length > 0 && (
+              <details className="idle-subjects">
+                <summary>
+                  {idle.length === 1 ? '1 matéria sem estudo nem meta' : `${idle.length} matérias sem estudo nem meta`}
+                </summary>
+                <ul className="report-lines">
+                  {idle.map((row) => (
+                    <li key={row.id}>
                       <button type="button" className="report-subject" onClick={() => showSubject(row.id)}>
                         {row.name}
                         <span aria-hidden="true"> ›</span>
                       </button>
-                    </th>
-                    <td role="cell">
-                      <span className="metric-label" aria-hidden="true">
-                        Estudado
-                      </span>
-                      <strong className="figures">{duration(row.studied)}</strong>
-                    </td>
-                    <td role="cell">
-                      <span className="metric-label" aria-hidden="true">
-                        Meta
-                      </span>
-                      {row.planned ? duration(row.planned) : 'Sem meta'}
-                    </td>
-                    <td role="cell">
-                      <span className="metric-label" aria-hidden="true">
-                        Dias de estudo
-                      </span>
-                      {row.daysStudied}
-                    </td>
-                    <td role="cell">
-                      <span className="metric-label" aria-hidden="true">
-                        Exercícios
-                      </span>
-                      <span>
-                        {row.attempted} {row.attempted === 1 ? 'tentado' : 'tentados'}
-                      </span>
-                      <small>
-                        {row.completed} {row.completed === 1 ? 'concluído' : 'concluídos'}
-                      </small>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="muted">Adicione uma matéria na tela Estudo para começar o acompanhamento.</p>
-          )}
-        </section>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+        </>
       )}
     </section>
   );

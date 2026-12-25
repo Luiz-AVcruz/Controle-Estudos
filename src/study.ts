@@ -72,6 +72,9 @@ export function duration(seconds: number) {
   return parts.join(' ');
 }
 
+/** Totais de período não precisam dos segundos a partir de um minuto. */
+export const totalDuration = (seconds: number) => duration(seconds < 60 ? seconds : Math.floor(seconds / 60) * 60);
+
 export function sessionTime(session: Session, active: Data['active'] = null, live = 0) {
   return session.other + sum(session.attempts.map((a) => a.seconds)) + (session.id === active?.session ? live : 0);
 }
@@ -164,6 +167,16 @@ export function periodRange(day: Day, period: Period): Range {
   }
   const start = startOfWeek(day);
   return { start, end: shift(start, 7) };
+}
+
+/** Mesmo trecho do período anterior, para não comparar uma semana em curso com uma completa. */
+export function previousRange(range: Range, period: Period, today: Day): Range | undefined {
+  if (today < range.start) return;
+  const start = period === 'month' ? shiftMonth(range.start, -1) : shift(range.start, -7);
+  if (today >= range.end) return { start, end: range.start };
+  const elapsed = (asUTC(today).getTime() - asUTC(range.start).getTime()) / 86400000 + 1;
+  const end = shift(start, elapsed);
+  return { start, end: end < range.start ? end : range.start };
 }
 
 export function calendarWeeks(day: Day): Day[][] {
@@ -470,6 +483,62 @@ export function studyReport(data: Data, range: Range, live: number, subjectId?: 
     completed: sum(subjects.map((row) => row.completed)),
     daysStudied: timeByDay.size,
   };
+}
+
+export type GoalPace = { planned: number; due: number; missing: number; today: number };
+
+/** Meta do período, parte prevista até hoje e o que falta dela. A chave nula é a meta geral. */
+export function goalPace(data: Data, range: Range, today: Day, live: number): Map<number | null, GoalPace> {
+  const studied = new Map<string, number>();
+  const total = new Map<number | null, number>();
+  for (const session of data.sessions) {
+    if (!contains(range, session.day)) continue;
+    const seconds = sessionTime(session, data.active, live);
+    for (const subject of [null, session.subject]) {
+      const key = `${subject} ${session.day}`;
+      studied.set(key, (studied.get(key) ?? 0) + seconds);
+      total.set(subject, (total.get(subject) ?? 0) + seconds);
+    }
+  }
+  const paces = new Map<number | null, GoalPace>();
+  for (let day = range.start; day < range.end; day = shift(day, 1)) {
+    for (const { subject, minutes } of [{ subject: null, minutes: dailyGoal(data, day) }, ...subjectGoals(data, day)]) {
+      if (minutes <= 0) continue;
+      const target = minutes * 60;
+      const pace = paces.get(subject) ?? { planned: 0, due: 0, missing: -(total.get(subject) ?? 0), today: 0 };
+      pace.planned += target;
+      if (day <= today) {
+        pace.due += target;
+        // Uma meta marcada como cumprida não deixa pendência, mesmo com menos tempo registrado.
+        const done = studied.get(`${subject} ${day}`) ?? 0;
+        const required = goalMarked(data, day, subject) ? Math.min(target, done) : target;
+        pace.missing += required;
+        if (day === today) pace.today = Math.max(0, required - done);
+      }
+      paces.set(subject, pace);
+    }
+  }
+  for (const pace of paces.values()) pace.missing = Math.max(0, pace.missing);
+  return paces;
+}
+
+export function goalPaceStatus({ due, missing, today: left }: GoalPace, range: Range, today: Day) {
+  if (range.end <= today) return missing ? 'missed' : 'met';
+  if (!due) return 'planned';
+  if (!missing) return 'on_track';
+  return missing <= left ? 'today' : 'behind';
+}
+
+export function goalPaceLabel(pace: GoalPace, range: Range, today: Day) {
+  const missing = duration(Math.ceil(pace.missing / 60) * 60);
+  return {
+    met: 'Cumprida',
+    missed: `Faltaram ${missing}`,
+    planned: 'Planejada',
+    today: `Faltam ${missing} hoje`,
+    behind: `Faltam ${missing} até hoje`,
+    on_track: 'Em dia',
+  }[goalPaceStatus(pace, range, today)];
 }
 
 export function subjectStudy(data: Data, range: Range, subjectId: number, live: number) {
