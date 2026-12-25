@@ -11,6 +11,7 @@ import {
   dailyGoal,
   dailyGoalLabel,
   dailyGoalStatus,
+  dayGoalsStatus,
   defaultDailyGoal,
   dayStudy,
   firstOccurrence,
@@ -27,6 +28,7 @@ import {
   shiftMonth,
   studyDayAction,
   studyDateNote,
+  studyProgress,
   studyReport,
   subjectStudy,
   tasksOn,
@@ -665,4 +667,31 @@ test('goal pace counts only what was planned until today and respects manual com
   assert.equal(at(wednesday, 600).missing, 1800);
   data.daily_goal_defaults.push({ day: monday, minutes: 60 });
   assert.deepEqual(goalPace(data, range, tuesday, 0).get(null), { planned: 25200, due: 7200, missing: 0, today: 0 });
+});
+
+test('the day status combines the general goal with the subject goals', () => {
+  const day = '2026-12-22';
+  const data = {
+    ...empty,
+    subjects: [
+      { id: 1, name: 'Canto' },
+      { id: 2, name: 'Programação' },
+    ],
+    goals: [
+      { day, subject: 1, minutes: 30 },
+      { day, subject: 2, minutes: 20 },
+    ],
+    sessions: [{ id: 3, day, subject: 1, attempts: [], other: 1800 }],
+  };
+  const status = (today) => dayGoalsStatus(studyProgress(data, day, 0).goalTasks, day, today);
+  assert.equal(status('2026-12-23'), 'partial');
+  assert.equal(status(day), 'pending');
+  data.goal_completions = [{ day, subject: 2, minutes: 20 }];
+  assert.equal(status(day), 'met');
+  data.daily_goal_overrides = [{ day, minutes: 60 }];
+  assert.equal(status('2026-12-23'), 'partial');
+  data.sessions = [];
+  data.goal_completions = [];
+  assert.equal(status('2026-12-23'), 'missed');
+  assert.equal(dayGoalsStatus([], day, day), null);
 });

@@ -326,6 +326,10 @@
 .target-met {
   color: var(--green);
 }
+.target-partial {
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+  color: var(--amber);
+}
 .target-missed {
   color: var(--error-ink);
 }
@@ -351,8 +355,7 @@
 .calendar-key {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.4rem 1rem;
+  gap: 0.35rem 1.1rem;
   margin-top: 0.75rem;
   color: var(--muted);
   font-size: 0.87rem;

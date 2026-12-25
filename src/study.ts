@@ -396,6 +396,15 @@ export function studyProgress(data: Data, day: Day, live: number) {
   return { sessions, timeBySubject, studyTime, dailyTarget, goals, goalTasks };
 }
 
+/** Situação do conjunto de metas da data. Um dia em curso só muda quando todas forem cumpridas. */
+export function dayGoalsStatus(goals: GoalTask[], day: Day, today: Day) {
+  if (!goals.length) return null;
+  const done = goals.filter((goal) => goal.done).length;
+  if (done === goals.length) return 'met';
+  if (day >= today) return 'pending';
+  return done ? 'partial' : 'missed';
+}
+
 export function dayStudy(data: Data, day: Day, live: number) {
   const progress = studyProgress(data, day, live);
   const planned = new Set(data.planned.filter((entry) => entry.day === day).map((entry) => entry.exercise));

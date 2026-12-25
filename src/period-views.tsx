@@ -13,13 +13,12 @@ import {
   calendarWeeks,
   clampDay,
   dayLabel,
-  dailyGoal,
+  dayGoalsStatus,
   dailyGoalLabel,
   goalMarked,
   goalPace,
   goalPaceLabel,
   goalPaceStatus,
-  dailyGoalStatus,
   dayStudy,
   duration,
   fullDayLabel,
@@ -35,12 +34,13 @@ import {
   startOfMonth,
   startOfWeek,
   studyDateNote,
+  studyProgress,
   studyReport,
   subjectStudy,
   sum,
   totalDuration,
 } from './study';
-import type { Data, Day, GoalPace, Period } from './study';
+import type { Data, Day, GoalPace, GoalTask, Period } from './study';
 import './periods.css';
 
 const weekdays = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
@@ -281,17 +281,17 @@ export function Calendar({
                   const appointments = items?.filter((item) => item.day === day) ?? [];
                   const counts = tasks ? calendarTasks(data, day, today, live) : null;
                   const seconds = activity?.timeByDay.get(day) ?? 0;
-                  const targetSeconds = studies ? dailyGoal(data, day) * 60 : 0;
-                  const targetStatus = dailyGoalStatus(targetSeconds, seconds, day, today, goalMarked(data, day));
-                  const targetStatusLabel =
-                    targetStatus === 'met'
-                      ? 'Meta diária cumprida'
-                      : targetStatus === 'missed'
-                        ? 'Meta diária não cumprida'
-                        : targetStatus === 'pending'
-                          ? day > today && !seconds
-                            ? 'Meta diária planejada'
-                            : 'Meta diária em andamento'
+                  const goals = studies ? studyProgress(data, day, live).goalTasks : [];
+                  const goalsStatus = dayGoalsStatus(goals, day, today);
+                  const goalsLabel =
+                    goalsStatus === 'pending' && day > today && !seconds
+                      ? goals.length === 1
+                        ? 'Meta planejada'
+                        : `${goals.length} metas planejadas`
+                      : goalsStatus === 'pending' && goals.length === 1
+                        ? 'Meta em andamento'
+                        : goalsStatus
+                          ? goalsMetLabel(goals)
                           : '';
                   const planned = activity?.plannedDays.has(day);
                   const hasReview = studies && reviewed.has(day);
@@ -300,7 +300,7 @@ export function Calendar({
                   const description = [
                     `${fullWeekdays[column]}, ${dayLabel(day)}`,
                     seconds > 0 ? `Tempo estudado ${duration(seconds)}` : '',
-                    targetStatusLabel,
+                    goalsLabel,
                     planned ? 'Estudo planejado' : '',
                     counts?.total ? counts.done + ' de ' + counts.total + ' afazeres concluídos' : '',
                     hasReview ? 'Revisão do dia salva' : '',
@@ -329,8 +329,9 @@ export function Calendar({
                       >
                         <span className="calendar-date-line" aria-hidden="true">
                           <span className="calendar-date">{dayNumber(day)}</span>
-                          {targetStatus === 'met' && <span className="target-mark target-met">✓</span>}
-                          {targetStatus === 'missed' && <span className="target-mark target-missed">−</span>}
+                          {goalsStatus === 'met' && <span className="target-mark target-met">✓</span>}
+                          {goalsStatus === 'partial' && <span className="target-mark target-partial" />}
+                          {goalsStatus === 'missed' && <span className="target-mark target-missed">−</span>}
                         </span>
                         {(planned || hasReview) && (
                           <span className="calendar-marks" aria-hidden="true">
@@ -383,13 +384,16 @@ export function Calendar({
                   <span className="target-mark target-met" aria-hidden="true">
                     ✓
                   </span>{' '}
-                  Meta cumprida
+                  Metas cumpridas
+                </span>
+                <span>
+                  <span className="target-mark target-partial" aria-hidden="true" /> Parte das metas
                 </span>
                 <span>
                   <span className="target-mark target-missed" aria-hidden="true">
                     −
                   </span>{' '}
-                  Meta não cumprida
+                  Metas não cumpridas
                 </span>
               </>
             )}
@@ -446,6 +450,12 @@ export function Calendar({
   );
 }
 
+function goalsMetLabel(goals: GoalTask[]) {
+  const done = goals.filter((goal) => goal.done).length;
+  if (goals.length === 1) return done ? 'Meta cumprida' : 'Meta não cumprida';
+  return `${done} de ${goals.length} metas cumpridas`;
+}
+
 function CalendarPreview({
   appointments,
   data,
@@ -487,6 +497,7 @@ function CalendarPreview({
   );
   const allTasks = [...tasks, ...goalTasks];
   const daily = goalTasks.find((goal) => goal.subject === null);
+  const onlySubjectGoals = !daily && goalTasks.length > 0;
 
   return (
     <section className="calendar-preview" aria-labelledby="preview-date">
@@ -557,11 +568,15 @@ function CalendarPreview({
                     Meta do dia
                   </label>
                 ) : (
-                  'Meta do dia'
+                  <>{onlySubjectGoals ? 'Metas por matéria' : 'Meta do dia'}</>
                 )}
               </dt>
-              <dd className={dailyTarget ? 'figures' : 'muted'}>
-                {dailyTarget ? duration(dailyTarget) : 'Sem meta definida'}
+              <dd className={goalTasks.length ? 'figures' : 'muted'}>
+                {dailyTarget
+                  ? duration(dailyTarget)
+                  : onlySubjectGoals
+                    ? `${goalTasks.filter((goal) => goal.done).length} de ${goalTasks.length} cumpridas`
+                    : 'Sem meta definida'}
               </dd>
               {dailyTarget > 0 && (
                 <dd className="preview-goal-status">
