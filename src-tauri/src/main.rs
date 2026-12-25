@@ -329,6 +329,7 @@ fn main() {
             finance::finance_services,
             finance::finance_events,
             preferences::preferences,
+            preferences::preferences_warning,
             preferences::save_preferences,
             preferences::test_notification
         ])

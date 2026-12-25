@@ -18,6 +18,7 @@ pub(crate) struct PreferencesState(Mutex<PreferencesFile>);
 struct PreferencesFile {
     path: PathBuf,
     saved: Saved,
+    warning: Option<String>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -122,11 +123,18 @@ impl Preferences {
 
 impl PreferencesState {
     pub(crate) fn open(path: PathBuf) -> Self {
-        let saved = Self::read(&path).unwrap_or_else(|error| {
-            eprintln!("Não foi possível ler as configurações do Horas. {error}");
-            Saved::default()
-        });
-        Self(Mutex::new(PreferencesFile { path, saved }))
+        let (saved, warning) = match Self::read(&path) {
+            Ok(saved) => (saved, None),
+            Err(error) => {
+                eprintln!("Não foi possível ler as configurações do Horas. {error}");
+                (Saved::default(), Some(set_aside(&path)))
+            }
+        };
+        Self(Mutex::new(PreferencesFile {
+            path,
+            saved,
+            warning,
+        }))
     }
 
     fn read(path: &Path) -> Result<Saved> {
@@ -148,6 +156,25 @@ impl PreferencesState {
             let prefs = &file.saved.preferences;
             prefs.autostart && prefs.tray && prefs.startup == Startup::Tray
         })
+    }
+}
+
+// Os lembretes ilegíveis saem do caminho da próxima gravação e continuam disponíveis para recuperação.
+fn set_aside(path: &Path) -> String {
+    let name = format!(
+        "preferencias-ilegiveis-{}.json",
+        Local::now().format("%Y%m%d-%H%M%S-%f")
+    );
+    let kept = path.with_file_name(name);
+    match fs::rename(path, &kept) {
+        Ok(()) => format!(
+            "Não foi possível ler as preferências, e os lembretes estão desligados. O arquivo anterior foi guardado em {}.",
+            kept.display()
+        ),
+        Err(error) => format!(
+            "Não foi possível ler as preferências em {}, e os lembretes estão desligados. {error}",
+            path.display()
+        ),
     }
 }
 
@@ -175,6 +202,12 @@ pub(crate) fn preferences(app: AppHandle, state: State<PreferencesState>) -> Res
         .is_enabled()
         .map_err(|error| error.to_string())?;
     Ok(preferences)
+}
+
+#[tauri::command]
+pub(crate) fn preferences_warning(state: State<PreferencesState>) -> Result<Option<String>> {
+    let file = state.0.lock().map_err(|_| "Configurações indisponíveis.")?;
+    Ok(file.warning.clone())
 }
 
 #[tauri::command]
@@ -489,6 +522,35 @@ mod tests {
         write(&path, &saved).unwrap();
         let state = PreferencesState::open(path);
         assert!(due(&state.0.lock().unwrap().saved, day).is_empty());
+    }
+
+    #[test]
+    fn unreadable_preferences_are_kept_aside_before_the_next_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferencias.json");
+        let original = r#"{"reminders":[{"id":1,"kind":"futuro","time":"18:30","weekdays":[1],"enabled":true}]}"#;
+        fs::write(&path, original).unwrap();
+        let state = PreferencesState::open(path.clone());
+        assert!(state.0.lock().unwrap().warning.is_some());
+        send_due_tasks(
+            &state,
+            Local::now(),
+            vec![("1".into(), "Ler capítulo".into(), false)],
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        let kept = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|entry| *entry != path)
+            .unwrap();
+        assert_eq!(fs::read_to_string(kept).unwrap(), original);
+        assert!(PreferencesState::open(path)
+            .0
+            .lock()
+            .unwrap()
+            .warning
+            .is_none());
     }
 
     #[test]

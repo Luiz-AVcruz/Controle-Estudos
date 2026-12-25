@@ -158,6 +158,12 @@ function App() {
       .catch((error) => {
         if (mounted) setError(String(error));
       });
+    tauri.core
+      .invoke<string | null>('preferences_warning')
+      .then((warning) => {
+        if (mounted && warning) setError(warning);
+      })
+      .catch(() => {});
     const listener = tauri.event.listen<string>('close-error', (event) => setError(event.payload));
     return () => {
       mounted = false;
