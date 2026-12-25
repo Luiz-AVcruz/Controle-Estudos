@@ -981,6 +981,11 @@ function App() {
         }}
         onCancel={(event) => {
           if (busy) event.preventDefault();
+          else if (editor?.kind === 'finish_note' && editor.nextSubject !== undefined) {
+            // A troca já foi confirmada. Dispensar a anotação não pode deixar o cronômetro parado.
+            event.preventDefault();
+            void skipFinishNote();
+          }
         }}
       >
         {editor && (
