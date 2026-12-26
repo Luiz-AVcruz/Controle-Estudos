@@ -31,7 +31,7 @@
 .period-choice {
   display: inline-flex;
   border: 1px solid var(--rule);
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   overflow: visible;
 }
 .period-choice button {
@@ -39,10 +39,10 @@
   border-radius: 0;
 }
 .period-choice button:first-child {
-  border-radius: 3px 0 0 3px;
+  border-radius: calc(var(--radius-control) - 1px) 0 0 calc(var(--radius-control) - 1px);
 }
 .period-choice button:last-child {
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px) 0;
 }
 .period-choice button + button {
   border-left: 1px solid var(--rule);
@@ -112,10 +112,11 @@
 }
 .calendar-preview {
   min-width: 0;
-  padding: 1rem 1.05rem;
+  padding: 1.25rem;
   background: var(--input);
   border: 1px solid var(--rule);
-  border-radius: 6px;
+  border-radius: var(--radius);
+  box-shadow: var(--panel-shadow);
 }
 .preview-header p {
   color: var(--muted);
@@ -123,7 +124,13 @@
 }
 .preview-header h3 {
   margin-top: 0.2rem;
-  font: 500 1.7rem/1.08 var(--serif);
+  font: 500 1.55rem/1.1 var(--serif);
+}
+.preview-header h3 time {
+  display: block;
+}
+.preview-header h3 time::first-letter {
+  text-transform: uppercase;
 }
 .preview-totals {
   display: flex;
@@ -201,11 +208,15 @@
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
-  border-bottom: 1px solid var(--rule);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--calendar-sheet);
+  box-shadow: var(--panel-shadow);
+  overflow: hidden;
 }
 .calendar-grid th {
-  border-bottom: 1px solid var(--edge);
-  padding: 0.33rem 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  padding: 0.55rem 0.6rem;
   color: var(--muted);
   text-align: start;
   font-size: 0.82rem;
@@ -218,8 +229,8 @@
   border-inline-end: 1px solid var(--rule);
   background: var(--calendar-sheet);
 }
-.calendar-grid td:first-child {
-  border-inline-start: 1px solid var(--rule);
+.calendar-grid td:last-child {
+  border-inline-end: 0;
 }
 .calendar-grid tbody tr:first-child td {
   border-top: 0;
@@ -238,13 +249,13 @@
 .calendar-day {
   position: relative;
   display: flex;
-  min-height: 4.32rem;
+  min-height: 5.6rem;
   width: 100%;
   flex-direction: column;
   justify-content: space-between;
   align-items: flex-start;
   gap: 0.2rem;
-  padding: 0.34rem 0.42rem 0.4rem;
+  padding: 0.45rem 0.55rem 0.5rem;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -262,7 +273,7 @@
   gap: 0.08rem;
 }
 [aria-selected='true'] > .calendar-day {
-  box-shadow: inset 0 -2px var(--green);
+  box-shadow: inset 0 0 0 2px var(--green);
   color: var(--green-hover);
 }
 [aria-selected='true'] > .calendar-day:hover:not(:disabled) {
@@ -280,8 +291,8 @@
   line-height: 1;
 }
 .calendar-day[aria-current='date'] .calendar-date {
-  border-color: var(--green);
-  color: var(--green-hover);
+  background: var(--green);
+  color: var(--on-green);
   font-weight: 600;
 }
 .calendar-duration {
@@ -290,6 +301,22 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   color: var(--green-hover);
+}
+.calendar-shares {
+  display: flex;
+  gap: 1px;
+  height: 0.36rem;
+  margin-top: auto;
+  border-radius: 1rem;
+  overflow: hidden;
+}
+.calendar-shares > *,
+.chart-fill > * {
+  background: var(--subject);
+  forced-color-adjust: none;
+}
+[data-outside] .calendar-shares {
+  opacity: 0.55;
 }
 [data-outside] .calendar-duration {
   color: var(--muted);
@@ -356,9 +383,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem 1.1rem;
-  margin-top: 0.75rem;
+  margin-top: 0.9rem;
   color: var(--muted);
-  font-size: 0.87rem;
+  font-size: 0.84rem;
 }
 .calendar-key > span {
   display: flex;
@@ -404,12 +431,12 @@
 }
 .study-chart h3,
 .subject-report h3 {
-  margin-bottom: 0.65rem;
-  font: 500 1.55rem/1.1 var(--serif);
-  letter-spacing: -0.02em;
+  margin-bottom: 0.8rem;
+  font-size: 1.08rem;
+  font-weight: 600;
 }
 .chart-frame {
-  --plot-height: 7.4rem;
+  --plot-height: 10.5rem;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: 0.55rem;
@@ -463,11 +490,14 @@
   padding-block-end: 1px;
 }
 .chart-fill {
-  display: block;
-  width: min(55%, 38px);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 1px;
+  width: min(58%, 46px);
   height: var(--bar-size);
   margin-inline: auto;
-  background: var(--green);
+  border-radius: 5px 5px 0 0;
+  overflow: hidden;
 }
 .chart-period {
   padding-top: 0.37rem;
@@ -586,10 +616,8 @@
     font-size: 0.76rem;
   }
   .calendar-marks {
-    flex-direction: column;
-    gap: 0.26rem;
-    inset-block-start: 0.63rem;
-    inset-inline-end: 0.25rem;
+    position: static;
+    padding-inline-start: 0.15rem;
   }
 
   .report-totals {
@@ -624,14 +652,17 @@
   .chart-track {
     grid-area: 1 / 2;
     align-items: stretch;
-    height: 0.34rem;
+    height: 0.45rem;
     padding: 0;
+    border-radius: 1rem;
     background: var(--rule);
   }
   .chart-fill {
+    flex-direction: row;
     width: var(--bar-size);
     height: auto;
     margin-inline: 0;
+    border-radius: 1rem;
   }
   .chart-value {
     grid-area: 1 / 3;
@@ -648,7 +679,7 @@
   margin: 1rem 0 0.55rem;
 }
 .report-heading h3 {
-  font: 500 1.65rem/1.1 var(--serif);
+  font: 500 1.6rem/1.1 var(--serif);
 }
 .report-subject {
   padding: 0 0.35rem 0 0;

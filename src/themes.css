@@ -5,6 +5,7 @@
   --input: #fffdf6;
   --rule: #cec4b3;
   --edge: #797b69;
+  --control-edge: #b5ab98;
   --timer-paper: #e1e9d8;
   --timer-rule: #75856d;
   --timer-edge: #afbd9f;
@@ -27,6 +28,7 @@
   --muted: #c1c7b8;
   --rule: #4c5c50;
   --edge: #96a38f;
+  --control-edge: #62735f;
   --green: #bad0af;
   --green-hover: #d0e1c5;
   --on-green: #1b2822;
@@ -46,13 +48,9 @@
   --panel-shadow: 0 1px 3px #10171352, 0 5px 14px #10171332;
 }
 
-:is([data-theme='light-paper'], [data-theme='dark-moss']) :is(.surface, .calendar-preview, .history-ledger) {
-  background-color: var(--panel);
-}
-
 :is([data-theme='light-paper'], [data-theme='dark-moss'])
-  :is(.surface:not(.study-summary, .history-detail), .calendar-preview, .history-ledger, .desk-editor) {
-  box-shadow: var(--panel-shadow);
+  :is(.surface:not(.history-goals), .calendar-preview, .history-ledger) {
+  background-color: var(--panel);
 }
 
 :is([data-theme='light-paper'], [data-theme='dark-moss']) .study-summary {

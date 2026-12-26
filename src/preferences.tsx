@@ -178,6 +178,7 @@ export function Preferences({
                         <label className="reminder-enabled">
                           <input
                             type="checkbox"
+                            role="switch"
                             checked={reminder.enabled}
                             aria-label={`Ativar lembrete de ${reminderLabel(reminder.kind)}`}
                             onChange={(event) =>
@@ -194,6 +195,7 @@ export function Preferences({
                         <label className="reminder-enabled">
                           <input
                             type="checkbox"
+                            role="switch"
                             checked={reminder.urgent}
                             onChange={(event) =>
                               update((current) => ({
@@ -310,6 +312,7 @@ export function Preferences({
                 <label className="startup-toggle">
                   <input
                     type="checkbox"
+                    role="switch"
                     checked={draft.autostart}
                     onChange={(event) =>
                       update((current) => ({
@@ -327,6 +330,7 @@ export function Preferences({
                 <label className="startup-toggle">
                   <input
                     type="checkbox"
+                    role="switch"
                     checked={draft.tray}
                     onChange={(event) =>
                       update((current) => ({

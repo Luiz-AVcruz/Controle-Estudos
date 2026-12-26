@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react';
 import type { CSSProperties, Ref } from 'react';
 import { dayLabel, duration, sessionBreakdown, sessionTime, studyDateNote } from './study';
 import type { Data, Day, Session } from './study';
+import { SubjectTag } from './subject-tag';
 
 export type HistoryEditor =
   | { kind: 'manual'; day: Day }
@@ -66,7 +67,11 @@ export function HistorySessions({
                   onClick={() => setSelected(expanded ? undefined : session.id)}
                 >
                   <span>
-                    <strong>{data.subjects.find((subject) => subject.id === session.subject)?.name}</strong>
+                    <strong>
+                      <SubjectTag data={data} id={session.subject}>
+                        {data.subjects.find((subject) => subject.id === session.subject)?.name}
+                      </SubjectTag>
+                    </strong>
                     <small>{open ? 'Sessão aberta' : session.lesson ? 'Aula' : 'Encerrada'}</small>
                     {highlightShiftedStudy && session.studied_on && (
                       <small>{studyDateNote(session.day, session.studied_on)}</small>

@@ -22,7 +22,6 @@ import {
   goalPaceStatus,
   dayStudy,
   duration,
-  fullDayLabel,
   monthLabel,
   openSubjects,
   parseDayLabel,
@@ -40,7 +39,10 @@ import {
   subjectStudy,
   sum,
   totalDuration,
+  subjectShares,
+  subjectTimeByDay,
 } from './study';
+import { SubjectShares, SubjectTag } from './subject-tag';
 import type { Data, Day, GoalPace, GoalTask, Period } from './study';
 import './periods.css';
 
@@ -157,6 +159,8 @@ export function Calendar({
   const showFinance = available && finance;
   const hasKey = studies || tasks || (showFinance && !warning);
   const activity = studies ? calendarActivity(data, range, live) : null;
+  const times = activity && subjectTimeByDay(data, range, live);
+  const busiest = Math.max(1, ...(activity?.timeByDay.values() ?? []));
   const primary =
     tasks && !studies ? (tasksTab ? 'tasks' : 'plan') : studies && destination === 'tasks' ? 'plan' : destination;
   const reviewed = new Set(reviewDays);
@@ -349,6 +353,18 @@ export function Calendar({
                             </span>
                           </span>
                         )}
+                        {seconds > 0 && (
+                          <span
+                            className="calendar-shares"
+                            aria-hidden="true"
+                            style={{ width: `${Math.max(12, (100 * seconds) / busiest)}%` }}
+                          >
+                            <SubjectShares
+                              data={data}
+                              shares={subjectShares(times!, { start: day, end: shift(day, 1) })}
+                            />
+                          </span>
+                        )}
                         <span className="calendar-values">
                           {seconds > 0 && (
                             <span className="calendar-duration" aria-hidden="true">
@@ -505,7 +521,7 @@ function CalendarPreview({
       <header className="preview-header">
         <p>{studies || showTasks || appointments ? 'Resumo do dia' : 'Data selecionada'}</p>
         <h3 id="preview-date" aria-live="polite">
-          <time dateTime={day}>{fullDayLabel(day)}</time>
+          <time dateTime={day}>{dayLabel(day, true)}</time>
         </h3>
       </header>
       {(!appointments || studies || showTasks) && (
@@ -607,7 +623,9 @@ function CalendarPreview({
                           {subject.name}
                         </label>
                       ) : (
-                        subject.name
+                        <SubjectTag data={data} id={subject.id}>
+                          {subject.name}
+                        </SubjectTag>
                       )}
                       {target > 0 && (
                         <small>
@@ -635,7 +653,9 @@ function CalendarPreview({
                     <span>
                       <span className="item-title">{exercise.title}</span>
                       <small>
-                        {data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? 'Exercício'}
+                        <SubjectTag data={data} id={exercise.subject}>
+                          {data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? 'Exercício'}
+                        </SubjectTag>
                       </small>
                     </span>
                   </label>
@@ -694,15 +714,22 @@ function CalendarPreview({
 }
 
 function StudyChart({
+  data,
+  live,
+  subject,
   range,
   period,
   timeByDay,
 }: {
+  data: Data;
+  live: number;
+  subject?: number;
   range: ReturnType<typeof periodRange>;
   period: Period;
   timeByDay: Map<Day, number>;
 }) {
   const days = [...timeByDay];
+  const times = subjectTimeByDay(data, range, live, subject);
   const bars = periodBuckets(range, period).map((bucket, i) => {
     const last = shift(bucket.end, -1);
     const firstNumber = dayNumber(bucket.start);
@@ -735,14 +762,22 @@ function StudyChart({
           <ol className="chart-bars" role="list">
             {bars.map((bar) => {
               const dates = period === 'week' ? dayLabel(bar.start, true) : rangeLabel(bar);
-              const exact = `${dates}. ${duration(bar.seconds)} estudados.`;
+              const shares = subjectShares(times, bar);
+              const parts = shares.map(([id, seconds]) => {
+                const name = data.subjects.find((entry) => entry.id === id)?.name;
+                return `${name}, ${duration(seconds)}`;
+              });
+              const detail = parts.length > 1 ? ` ${parts.join('; ')}.` : '';
+              const exact = `${dates}. ${duration(bar.seconds)} estudados.${detail}`;
               return (
                 <li key={bar.start} title={exact}>
                   <span className="chart-track" aria-hidden="true">
                     <span
                       className="chart-fill"
                       style={{ '--bar-size': `${(100 * bar.seconds) / ceiling}%` } as CSSProperties}
-                    />
+                    >
+                      <SubjectShares data={data} shares={shares} />
+                    </span>
                   </span>
                   <span className="chart-period" aria-hidden="true">
                     {bar.label}
@@ -900,7 +935,9 @@ export function Tracking({
         <>
           <div className="between report-heading">
             <h3 ref={detailHeading} tabIndex={-1}>
-              {subject.name}
+              <SubjectTag data={data} id={subject.id}>
+                {subject.name}
+              </SubjectTag>
             </h3>
             <button type="button" className="text-action" onClick={() => showSubject()}>
               <span aria-hidden="true">‹ </span>Comparar matérias
@@ -922,7 +959,14 @@ export function Tracking({
               <dd>{exerciseCount(report)}</dd>
             </div>
           </dl>
-          <StudyChart range={range} period={period} timeByDay={report.timeByDay} />
+          <StudyChart
+            data={data}
+            live={live}
+            subject={subject.id}
+            range={range}
+            period={period}
+            timeByDay={report.timeByDay}
+          />
           <LessonsReport data={data} range={range} today={today} subject={subject.id} receive={receive} />
           <section className="subject-report" aria-labelledby="exercise-totals-title">
             <h3 id="exercise-totals-title">Tempo por exercício</h3>
@@ -1012,7 +1056,7 @@ export function Tracking({
                   <dd>{report.daysStudied}</dd>
                 </div>
               </dl>
-              <StudyChart range={range} period={period} timeByDay={report.timeByDay} />
+              <StudyChart data={data} live={live} range={range} period={period} timeByDay={report.timeByDay} />
             </section>
           )}
           <section className="surface subject-report" aria-labelledby="subjects-title">
@@ -1038,7 +1082,9 @@ export function Tracking({
                     <tr role="row" key={row.id}>
                       <th scope="row" role="rowheader">
                         <button type="button" className="report-subject" onClick={() => showSubject(row.id)}>
-                          {row.name}
+                          <SubjectTag data={data} id={row.id}>
+                            {row.name}
+                          </SubjectTag>
                           <span aria-hidden="true"> ›</span>
                         </button>
                       </th>

@@ -14,6 +14,7 @@ import {
   duration,
 } from './study';
 import type { Category, Day, Data, GoalTask, DailyTask, TaskStep, TaskTiming } from './study';
+import { SubjectTag } from './subject-tag';
 import { Grip } from './task-order';
 import { ItemActions } from './planned-items';
 import type { TaskEditor, TaskToggle, OrganizationAction } from './task-form';
@@ -220,7 +221,15 @@ export function TaskList({
         <label className="check">
           <GoalCheckbox goal={goal} day={selected} act={act} />
           <span className="goal-task-copy">
-            <span className="item-title">{title}</span>
+            <span className="item-title">
+              {subject === null ? (
+                title
+              ) : (
+                <SubjectTag data={data} id={subject}>
+                  {title}
+                </SubjectTag>
+              )}
+            </span>
             {done && <small className="muted">{timed ? 'Cumprida por tempo' : 'Cumprida manualmente'}</small>}
           </span>
           <span className="goal-task-time figures">

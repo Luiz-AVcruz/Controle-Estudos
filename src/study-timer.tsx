@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Form } from './form';
-import { openSubjects, localToday, dayLabel, duration, sessionTime, type Session, type Data, type Day } from './study';
+import { SubjectTag } from './subject-tag';
+import {
+  openSubjects,
+  subjectHue,
+  localToday,
+  dayLabel,
+  duration,
+  sessionTime,
+  type Session,
+  type Data,
+  type Day,
+} from './study';
 
 export type TimerAction =
   | { type: 'select'; exercise: number | null }
@@ -65,7 +76,7 @@ export function SessionBar({
   toggle,
   open,
 }: {
-  subject: string;
+  subject: ReactNode;
   exercise?: string;
   elapsed: number;
   running: boolean;
@@ -145,10 +156,21 @@ export function StudyTimer({
   );
 
   return (
-    <section className="timer" data-idle-plan={!current || undefined} aria-labelledby="timer-title">
+    <section
+      className="timer"
+      data-idle-plan={!current || undefined}
+      data-hue={subjectHue(data, current?.subject)}
+      aria-label="Cronômetro"
+    >
       <div className="timer-header">
-        <h2 id="timer-title" ref={timerHeading} tabIndex={-1}>
-          Cronômetro
+        <h2 ref={timerHeading} tabIndex={-1}>
+          {current ? (
+            <SubjectTag data={data} id={current.subject}>
+              {data.subjects.find((s) => s.id === current.subject)?.name}
+            </SubjectTag>
+          ) : (
+            'Cronômetro'
+          )}
         </h2>
         {current && (
           <p
@@ -162,15 +184,10 @@ export function StudyTimer({
       </div>
       <div className="timer-body">
         <div className="timer-face">
-          {current && (
-            <div className="timer-subject">
-              <p>{data.subjects.find((s) => s.id === current.subject)?.name}</p>
-              {(current.studied_on || current.day !== today) && (
-                <small>
-                  Conta para <time dateTime={current.day}>{dayLabel(current.day)}</time>
-                </small>
-              )}
-            </div>
+          {current && (current.studied_on || current.day !== today) && (
+            <p className="timer-date">
+              Conta para <time dateTime={current.day}>{dayLabel(current.day)}</time>
+            </p>
           )}
           <div className="timer-dial">
             <div className="clock" role="timer" aria-label="Tempo da sessão">
@@ -198,42 +215,6 @@ export function StudyTimer({
               </Form>
             ) : (
               <>
-                <label>
-                  Exercício atual
-                  <select
-                    value={currentAttempt?.exercise ?? ''}
-                    onChange={(e) => void act({ type: 'select', exercise: Number(e.target.value) || null })}
-                  >
-                    <option value="">Sem exercício</option>
-                    {data.exercises
-                      .filter((e) => e.subject === current.subject)
-                      .map((e) => (
-                        <option key={e.id} value={e.id}>
-                          {e.title}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                {currentAttempt && (
-                  <div className="attempt-time between">
-                    <span>
-                      Neste exercício <strong className="figures">{duration(currentAttempt.seconds + live)}</strong>
-                    </span>
-                    {data.exercises.find((e) => e.id === currentAttempt.exercise)?.done == null && (
-                      <button
-                        onClick={() =>
-                          void act({
-                            type: 'toggle_exercise',
-                            id: currentAttempt.exercise,
-                            day: current.studied_on ? today : current.day,
-                          })
-                        }
-                      >
-                        Marcar concluído
-                      </button>
-                    )}
-                  </div>
-                )}
                 <div className="inline timer-actions">
                   <button className="primary" onClick={() => void act({ type: running ? 'pause' : 'resume' })}>
                     {running ? 'Pausar' : 'Retomar'}
@@ -249,6 +230,44 @@ export function StudyTimer({
                     >
                       Trocar matéria…
                     </button>
+                  )}
+                </div>
+                <div className="timer-exercise">
+                  <label>
+                    Exercício atual
+                    <select
+                      value={currentAttempt?.exercise ?? ''}
+                      onChange={(e) => void act({ type: 'select', exercise: Number(e.target.value) || null })}
+                    >
+                      <option value="">Sem exercício</option>
+                      {data.exercises
+                        .filter((e) => e.subject === current.subject)
+                        .map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {e.title}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  {currentAttempt && (
+                    <div className="attempt-time between">
+                      <span>
+                        Neste exercício <strong className="figures">{duration(currentAttempt.seconds + live)}</strong>
+                      </span>
+                      {data.exercises.find((e) => e.id === currentAttempt.exercise)?.done == null && (
+                        <button
+                          onClick={() =>
+                            void act({
+                              type: 'toggle_exercise',
+                              id: currentAttempt.exercise,
+                              day: current.studied_on ? today : current.day,
+                            })
+                          }
+                        >
+                          Marcar concluído
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </>

@@ -13,7 +13,8 @@
   gap: 0.55rem 1rem;
 }
 .preferences-heading h3 {
-  font: 500 1.55rem/1.1 var(--serif);
+  font-size: 1.08rem;
+  font-weight: 600;
 }
 .preferences-subhead {
   justify-content: start;

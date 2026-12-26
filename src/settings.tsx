@@ -119,7 +119,12 @@ export function Settings({
                       Ao ocultar, a lista do dia aparece em Estudo.
                     </span>
                   </span>
-                  <input type="checkbox" checked={showTasks} onChange={(e) => setShowTasks(e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={showTasks}
+                    onChange={(e) => setShowTasks(e.target.checked)}
+                  />
                 </label>
                 <div className="setting-row">
                   <label htmlFor="theme">
@@ -149,6 +154,7 @@ export function Settings({
                   <strong>Destacar sessões adiantadas ou compensadas</strong>
                   <input
                     type="checkbox"
+                    role="switch"
                     checked={highlightShiftedStudy}
                     onChange={(event) => setHighlightShiftedStudy(event.target.checked)}
                   />
@@ -195,7 +201,7 @@ export function Settings({
                 <h3 id="advanced-title">Avançado</h3>
                 <label className="setting-row setting-option">
                   <strong>Modo de depuração</strong>
-                  <input type="checkbox" checked={debug} onChange={(e) => setDebug(e.target.checked)} />
+                  <input type="checkbox" role="switch" checked={debug} onChange={(e) => setDebug(e.target.checked)} />
                 </label>
                 {debug && (
                   <div className="diagnostics">

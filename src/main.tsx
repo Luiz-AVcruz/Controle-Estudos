@@ -41,6 +41,8 @@ import {
 import type { Data, Day, Session, Subject } from './study';
 import './style.css';
 import './themes.css';
+import './subjects.css';
+import { SubjectTag } from './subject-tag';
 import { TaskWeek, TaskFields, TaskList } from './tasks';
 import {
   taskSubmission,
@@ -670,7 +672,7 @@ function App() {
       <dl className="overview">
         <div>
           <dt>Estudado</dt>
-          <dd className="figures">{duration(studyTime)}</dd>
+          <dd className="figures">{studyTime ? duration(studyTime) : '0 min'}</dd>
         </div>
         <div>
           <dt>Meta do dia</dt>
@@ -877,6 +879,7 @@ function App() {
                     switchSubject={(subject) => openEditor({ kind: 'switch_subject', subject })}
                   />
                   <StudySubjects
+                    data={data}
                     subjects={subjects}
                     archived={data.subjects.filter((subject) => subject.archived)}
                     heading={subjectHeading}
@@ -985,7 +988,9 @@ function App() {
                               <span>
                                 <span className="item-title">{exercise.title}</span>
                                 <small>
-                                  {subjectName(exercise.subject)}
+                                  <SubjectTag data={data} id={exercise.subject}>
+                                    {subjectName(exercise.subject)}
+                                  </SubjectTag>
                                   {time > 0 && (
                                     <>
                                       {' '}
@@ -1096,7 +1101,11 @@ function App() {
       </fieldset>
       {current && (view !== 'plan' || !timerVisible) && (
         <SessionBar
-          subject={subjectName(current.subject)}
+          subject={
+            <SubjectTag data={data} id={current.subject}>
+              {subjectName(current.subject)}
+            </SubjectTag>
+          }
           exercise={exerciseTitle(currentExercise)}
           elapsed={sessionTime(current, active, live)}
           running={running}

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   calendarActivity,
+  subjectHue,
+  subjectShares,
+  subjectTimeByDay,
   calendarTasks,
   categoryOrder,
   categoryLayout,
@@ -694,4 +697,37 @@ test('the day status combines the general goal with the subject goals', () => {
   data.goal_completions = [];
   assert.equal(status('2026-12-23'), 'missed');
   assert.equal(dayGoalsStatus([], day, day), null);
+});
+
+test('mantém a cor da matéria ao reordenar e divide o tempo do dia entre elas', () => {
+  const subjects = [
+    { id: 7, name: 'Canto' },
+    { id: 2, name: 'Física', archived: true },
+    { id: 4, name: 'Inglês' },
+  ];
+  const session = (id, subject, day, other) => ({ id, subject, day, other, attempts: [] });
+  const data = {
+    subjects,
+    sessions: [
+      session(1, 7, '2025-01-06', 60),
+      session(2, 2, '2025-01-06', 30),
+      session(3, 7, '2025-01-07', 40),
+      session(4, 4, '2025-01-08', 0),
+      session(5, 4, '2025-01-13', 90),
+    ],
+    active: { session: 3 },
+  };
+  const hues = (value) => [2, 4, 7].map((id) => subjectHue(value, id));
+  assert.deepEqual(hues(data), [1, 2, 3]);
+  assert.deepEqual(hues({ ...data, subjects: [...subjects].reverse() }), [1, 2, 3]);
+  assert.equal(subjectHue(data, 99), undefined);
+
+  const week = { start: '2025-01-06', end: '2025-01-13' };
+  const days = subjectTimeByDay(data, week, 5);
+  assert.deepEqual([...days.keys()], ['2025-01-06', '2025-01-07']);
+  assert.deepEqual(subjectShares(days, week), [
+    [2, 30],
+    [7, 105],
+  ]);
+  assert.deepEqual(subjectShares(subjectTimeByDay(data, week, 5, 7), week), [[7, 105]]);
 });

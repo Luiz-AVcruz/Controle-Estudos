@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { Form } from './form';
 import { ItemMenu } from './planned-items';
+import { SubjectTag } from './subject-tag';
 import './lessons.css';
 import {
   agendaLabel,
@@ -169,7 +170,15 @@ export function LessonsPanel({
     return (
       <li className="lesson-row" key={lesson.id} data-state={lesson.state}>
         <span className="lesson-text">
-          <span className="item-title">{title}</span>
+          <span className="item-title">
+            {subjectName ? (
+              <SubjectTag data={data} id={subject}>
+                {title}
+              </SubjectTag>
+            ) : (
+              title
+            )}
+          </span>
           <small>
             {dated && (
               <>
@@ -243,6 +252,12 @@ export function LessonsPanel({
               {onDay.map((lesson) => row(lesson, false))}
             </ul>
           )}
+          {!onDay.length && (
+            <p className="muted">
+              Nenhuma aula {selected === today ? 'hoje' : 'nesta data'}.
+              {next && ` A próxima é com ${next.name}, ${dayLabel(next.day, true)}.`}
+            </p>
+          )}
           {pending.length > 0 && (
             <>
               <h4 className="lesson-pending">Para confirmar</h4>
@@ -250,12 +265,6 @@ export function LessonsPanel({
                 {pending.map((lesson) => row(lesson, true))}
               </ul>
             </>
-          )}
-          {!onDay.length && (
-            <p className="muted">
-              Nenhuma aula {selected === today ? 'hoje' : 'nesta data'}.
-              {next && ` A próxima é com ${next.name}, ${dayLabel(next.day, true)}.`}
-            </p>
           )}
           {!editable && <p className="muted">Para marcar presença por aqui, instale o aplicativo Finanças.</p>}
         </>

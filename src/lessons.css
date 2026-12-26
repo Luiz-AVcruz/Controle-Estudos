@@ -15,7 +15,7 @@
 }
 .lesson-text {
   display: grid;
-  flex: 1 1 11rem;
+  flex: 1 1 7.5rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -43,7 +43,8 @@
   border-top: 1px solid var(--rule);
 }
 .lesson-teachers h3 {
-  font: 500 1.25rem/1.2 var(--serif);
+  font-size: 1.05rem;
+  font-weight: 600;
 }
 .lesson-teachers .inline {
   margin-top: 0.3rem;

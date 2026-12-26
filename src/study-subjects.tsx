@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent, RefObject } from 'react';
 import { ItemMenu } from './planned-items';
-import { dailyGoalLabel, dailyGoalStatus, duration, studyDayAction } from './study';
-import type { GoalTask, Day, Subject } from './study';
+import { SubjectTag } from './subject-tag';
+import { dailyGoalLabel, dailyGoalStatus, duration, studyDayAction, subjectHue } from './study';
+import type { Data, GoalTask, Day, Subject } from './study';
 
 export function StudySubjects({
+  data,
   subjects,
   archived,
   heading,
@@ -23,6 +25,7 @@ export function StudySubjects({
   archive,
   restore,
 }: {
+  data: Data;
   subjects: Subject[];
   archived: Subject[];
   heading: RefObject<HTMLHeadingElement | null>;
@@ -112,7 +115,7 @@ export function StudySubjects({
         <h3 id="desk-subjects" ref={heading} tabIndex={-1}>
           Matérias
         </h3>
-        <button type="button" className="text-action add-action" onClick={add}>
+        <button type="button" className={`${subjects.length ? 'text-action' : 'primary'} add-action`} onClick={add}>
           Nova matéria
         </button>
       </div>
@@ -140,6 +143,8 @@ export function StudySubjects({
               className="subject"
               key={subject.id}
               data-subject={subject.id}
+              data-hue={subjectHue(data, subject.id)}
+              data-current={current === subject.id || undefined}
               data-dragging={drag?.id === subject.id || undefined}
               data-insertion={slot}
             >
@@ -196,7 +201,11 @@ export function StudySubjects({
                 </details>
               )}
               <div className="subject-info">
-                <strong>{subject.name}</strong>
+                <strong>
+                  <SubjectTag data={data} id={subject.id}>
+                    {subject.name}
+                  </SubjectTag>
+                </strong>
                 <div className="subject-meta">
                   <button
                     type="button"
@@ -220,7 +229,9 @@ export function StudySubjects({
                   />
                 )}
               </div>
-              <strong className={`subject-time figures${time === 0 ? ' muted' : ''}`}>{duration(time)}</strong>
+              <strong className={`subject-time figures${time === 0 ? ' muted' : ''}`}>
+                {time ? duration(time) : '0 min'}
+              </strong>
               {current === subject.id ? (
                 <span className="start-current">Atual</span>
               ) : current === undefined ? (

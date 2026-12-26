@@ -74,6 +74,12 @@ export function duration(seconds: number) {
   return parts.join(' ');
 }
 
+/** A ordem de criação fixa a cor, mesmo que a lista seja reordenada ou uma matéria seja arquivada. */
+export function subjectHue(data: Data, id?: number) {
+  if (!data.subjects.some((subject) => subject.id === id)) return;
+  return (data.subjects.filter((subject) => subject.id < id!).length % 8) + 1;
+}
+
 export const openSubjects = (data: Data) => data.subjects.filter((subject) => !subject.archived);
 
 /** Totais de período não precisam dos segundos a partir de um minuto. */
@@ -440,6 +446,30 @@ export function calendarActivity(data: Data, range: Range, live: number) {
     }
   }
   return { plannedDays, timeByDay };
+}
+
+/** Tempo de cada matéria por dia, na ordem em que as cores aparecem. */
+export function subjectTimeByDay(data: Data, range: Range, live: number, subject?: number) {
+  const days = new Map<Day, Map<number, number>>();
+  for (const session of data.sessions) {
+    if (!contains(range, session.day) || (subject !== undefined && session.subject !== subject)) continue;
+    const seconds = sessionTime(session, data.active, live);
+    if (seconds <= 0) continue;
+    const times = days.get(session.day) ?? new Map<number, number>();
+    times.set(session.subject, (times.get(session.subject) ?? 0) + seconds);
+    days.set(session.day, times);
+  }
+  return days;
+}
+
+/** Junta os dias de um intervalo em uma lista por matéria. */
+export function subjectShares(days: Map<Day, Map<number, number>>, range: Range) {
+  const total = new Map<number, number>();
+  for (const [day, times] of days) {
+    if (!contains(range, day)) continue;
+    for (const [subject, seconds] of times) total.set(subject, (total.get(subject) ?? 0) + seconds);
+  }
+  return [...total].sort(([a], [b]) => a - b);
 }
 
 export function calendarTasks(data: Data, day: Day, today: Day, live: number) {
