@@ -1,0 +1,95 @@
+.lesson-list,
+.lesson-teachers {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.lesson-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 46px;
+  padding-block: 0.3rem;
+  border-top: 1px solid var(--rule);
+}
+.lesson-text {
+  display: grid;
+  flex: 1 1 11rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lesson-text small,
+.lesson-note {
+  color: var(--muted);
+}
+.lesson-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.lesson-actions .text-action {
+  min-height: 34px;
+  font-size: 0.9rem;
+}
+.lesson-pending {
+  margin-block: 0.6rem 0.3rem;
+  font-size: 0.9rem;
+}
+.lesson-teachers li {
+  display: grid;
+  gap: 0.2rem;
+  padding-block: 0.7rem;
+  border-top: 1px solid var(--rule);
+}
+.lesson-teachers h3 {
+  font: 500 1.25rem/1.2 var(--serif);
+}
+.lesson-teachers .inline {
+  margin-top: 0.3rem;
+}
+.editor-form .lesson-source {
+  gap: 0.35rem;
+}
+.lesson-source .check {
+  display: flex;
+  flex: none;
+  gap: 0.6rem;
+}
+.lesson-source .check input {
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--green);
+}
+.lesson-source .check input:checked + span {
+  color: inherit;
+}
+.lesson-note {
+  display: block;
+  overflow: hidden;
+  max-width: 20rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lesson-pause {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+}
+.lesson-pause input {
+  width: 100%;
+}
+.lesson-pauses > .add-action {
+  justify-self: start;
+}
+.lesson-source legend,
+.lesson-pauses legend {
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+}

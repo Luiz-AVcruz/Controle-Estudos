@@ -11,6 +11,7 @@ export type Session = {
   attempts: Attempt[];
   other: number;
   note?: string;
+  lesson?: { id: string; teacher: string; adopted?: boolean };
 };
 export type TaskTiming = { time: string | null; notify: boolean; urgent?: boolean };
 export type Category = { id: number; name: string };
@@ -49,6 +50,7 @@ export type Data = {
   })[];
   tasks: DailyTask[];
   sessions: Session[];
+  teachers?: { teacher: string; subject: number; minutes: number; since: Day }[];
   active: { session: number; attempt: number | null; started: number | null } | null;
 };
 
@@ -553,13 +555,18 @@ export function goalPaceLabel(pace: GoalPace, range: Range, today: Day) {
 }
 
 export function subjectStudy(data: Data, range: Range, subjectId: number, live: number) {
-  const days = new Map<Day, { id: number; other: number; attempts: Attempt[]; studied_on?: Day }[]>();
+  const days = new Map<Day, { id: number; other: number; attempts: Attempt[]; studied_on?: Day; lesson?: boolean }[]>();
   const secondsByExercise = new Map<number, number>();
   for (const session of data.sessions) {
     if (session.subject !== subjectId || !contains(range, session.day)) continue;
     const breakdown = sessionBreakdown(session, data.active, live);
     const entries = days.get(session.day) ?? [];
-    entries.push({ id: session.id, ...breakdown, ...(session.studied_on && { studied_on: session.studied_on }) });
+    entries.push({
+      id: session.id,
+      ...breakdown,
+      ...(session.studied_on && { studied_on: session.studied_on }),
+      ...(session.lesson && { lesson: true }),
+    });
     days.set(session.day, entries);
     for (const attempt of breakdown.attempts) {
       secondsByExercise.set(attempt.exercise, (secondsByExercise.get(attempt.exercise) ?? 0) + attempt.seconds);

@@ -104,6 +104,17 @@ impl Store {
         }
     }
 
+    /// Grava só quando a operação informa que mudou alguma coisa.
+    fn change(&mut self, edit: impl FnOnce(&mut Data) -> Result<bool>) -> Result<Option<Snapshot>> {
+        let mut data = self.data.clone();
+        if !edit(&mut data)? {
+            return Ok(None);
+        }
+        storage::save(&self.path, &data)?;
+        self.data = data;
+        Ok(Some(self.snapshot()))
+    }
+
     fn apply(&mut self, action: Action) -> Result<Snapshot> {
         let mut data = self.data.clone();
         let at = Instant::now();
@@ -486,6 +497,8 @@ fn main() {
             finance::update_finance,
             finance::finance_services,
             finance::finance_events,
+            finance::lessons::finance_lessons,
+            finance::lessons::change_lesson,
             preferences::preferences,
             preferences::preferences_warning,
             preferences::save_preferences,

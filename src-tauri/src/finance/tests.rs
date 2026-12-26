@@ -143,8 +143,12 @@ fn services_preserve_ids_and_events_follow_selection_and_half_open_window() {
             (date("2026-06-08"), true),
             (date("2026-06-17"), true),
             (date("2026-06-23"), false),
+            (date("2026-06-29"), false),
         ]
     );
+    assert!(ana
+        .iter()
+        .all(|event| event.missed == (event.day == date("2026-06-29"))));
     assert!(named("Professor Beto").is_empty());
     let massage = named("Massagem");
     assert_eq!(massage.len(), 1);
@@ -156,8 +160,8 @@ fn services_preserve_ids_and_events_follow_selection_and_half_open_window() {
     let end_excluded = events(
         &path,
         &["aulas-weekly".into()],
+        date("2026-06-28"),
         date("2026-06-29"),
-        date("2026-06-30"),
     )
     .unwrap();
     assert!(end_excluded.is_empty());

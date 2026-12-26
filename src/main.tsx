@@ -12,6 +12,10 @@ import { DayReviewDialog } from './day-review';
 import { GoalFields } from './goal-fields';
 import type { GoalScope } from './goal-fields';
 import { StudySubjects } from './study-subjects';
+import { LessonDialog, LessonsPanel, recordLesson, useLessons } from './lessons-view';
+import type { LessonForm, TeacherAction } from './lessons-view';
+import { lessonSession, lessonsRange } from './lessons';
+import type { Lesson, LessonChange, LessonState } from './lessons';
 import type { DayReview } from './review-export';
 import {
   openSubjects,
@@ -85,6 +89,7 @@ type Action =
   | { type: 'delete_session'; id: number }
   | { type: 'save_session_note'; id: number; note: string; next_subject?: number; next_exercise?: number }
   | TimerAction
+  | TeacherAction
   | { type: 'manual'; day: Day; subject: number; seconds: number }
   | { type: 'correction'; id: number; attempt: number | null; seconds: number };
 
@@ -131,6 +136,8 @@ function App() {
   const [editor, setEditor] = useState<Editor>();
   const [review, setReview] = useState<{ day: Day; initial: DayReview; opener: HTMLButtonElement }>();
   const [alreadyStudying, setAlreadyStudying] = useState(false);
+  const [lessonForm, setLessonForm] = useState<LessonForm>();
+  const lessonHeading = useRef<HTMLHeadingElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const running = snapshot?.data.active?.started != null && !snapshot.interrupted;
@@ -152,6 +159,8 @@ function App() {
     resetClock();
     setSnapshot(value);
   }
+
+  const lessons = useLessons<Snapshot>(snapshot && lessonsRange(day ?? today, today), view, receive);
 
   useEffect(() => {
     if (!tauri) {
@@ -282,6 +291,28 @@ function App() {
   }
 
   const act = (action: Action) => run(async () => receive(await tauri!.core.invoke<Snapshot>('apply', { action })));
+
+  const changeLesson = (change: LessonChange) => run(() => lessons.change(change));
+
+  async function markLesson(lesson: Lesson, state: LessonState) {
+    if (!snapshot || !lessons.reply) return;
+    const reply = lessons.reply;
+    const session = lessonSession(snapshot.data, lesson);
+    if (!(await run(() => lessons.change(recordLesson(reply, lesson, state))))) return;
+    if (session) {
+      setNotice(
+        session.lesson?.adopted
+          ? 'A sessão continua no estudo, sem a marca de aula.'
+          : `${duration(sessionTime(session))} de aula saíram do estudo de ${dayLabel(session.day)}.`,
+      );
+    }
+    lessonHeading.current?.focus();
+  }
+
+  function openLesson(form: LessonForm) {
+    setError('');
+    setLessonForm(form);
+  }
 
   function openReview(day: Day, opener: HTMLButtonElement) {
     void run(async () => {
@@ -704,7 +735,7 @@ function App() {
           </button>
         </nav>
       </header>
-      {error && !editor && (
+      {error && !editor && !lessonForm && (
         <p role="alert" className="message error">
           {error}
         </p>
@@ -727,7 +758,9 @@ function App() {
               openReview={openReview}
             />
           )}
-          {view === 'tracking' && <Tracking {...periodProps} openHistory={(date) => openDate(date, 'history')} />}
+          {view === 'tracking' && (
+            <Tracking {...periodProps} receive={receive} openHistory={(date) => openDate(date, 'history')} />
+          )}
           {view === 'history' && (
             <section className="history-view" aria-label="Histórico">
               <header className="period-heading">
@@ -885,6 +918,16 @@ function App() {
                   />
                 </div>
                 <div className="surface desk-lists">
+                  <LessonsPanel
+                    data={data}
+                    reply={lessons.reply}
+                    warning={lessons.warning}
+                    selected={selected}
+                    today={today}
+                    heading={lessonHeading}
+                    open={openLesson}
+                    mark={(lesson, state) => void markLesson(lesson, state)}
+                  />
                   <section className="desk-list" aria-labelledby="desk-exercises">
                     <div className="between surface-head">
                       <h3 id="desk-exercises" ref={exerciseHeading} tabIndex={-1}>
@@ -1042,6 +1085,7 @@ function App() {
                   const value = await tauri!.core.invoke<Snapshot | null>('restore');
                   if (value) {
                     receive(value);
+                    void lessons.reload();
                     setNotice('Backup restaurado.');
                   }
                 })
@@ -1079,6 +1123,29 @@ function App() {
             review.opener.focus();
             const next = clampDay(shift(review.day, 1));
             openEditor({ kind: 'task', day: next < today ? today : next, fromReview: title });
+          }}
+        />
+      )}
+      {lessonForm && (
+        <LessonDialog
+          form={lessonForm}
+          data={data}
+          reply={lessons.reply}
+          today={today}
+          busy={busy}
+          error={error}
+          setError={setError}
+          open={openLesson}
+          close={() => {
+            setError('');
+            setLessonForm(undefined);
+            lessonHeading.current?.focus();
+          }}
+          change={changeLesson}
+          act={async (action) => {
+            if (!(await act(action))) return false;
+            await lessons.reload();
+            return true;
           }}
         />
       )}
@@ -1234,6 +1301,9 @@ function App() {
                     As metas da matéria terminam hoje e os exercícios pendentes saem do plano. Ao reativar, defina tudo
                     de novo.
                   </p>
+                  {data.teachers?.some((link) => link.subject === editor.subject.id) && (
+                    <p>As próximas aulas deixam de somar no estudo.</p>
+                  )}
                 </>
               ) : editor.kind === 'delete_category' ? (
                 <p>Excluir “{editor.title}”? Os afazeres ficarão sem categoria.</p>

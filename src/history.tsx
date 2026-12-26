@@ -67,7 +67,7 @@ export function HistorySessions({
                 >
                   <span>
                     <strong>{data.subjects.find((subject) => subject.id === session.subject)?.name}</strong>
-                    <small>{open ? 'Sessão aberta' : 'Encerrada'}</small>
+                    <small>{open ? 'Sessão aberta' : session.lesson ? 'Aula' : 'Encerrada'}</small>
                     {highlightShiftedStudy && session.studied_on && (
                       <small>{studyDateNote(session.day, session.studied_on)}</small>
                     )}
@@ -102,6 +102,8 @@ function SessionDetail({
   const open = session.id === data.active?.session;
   const breakdown = sessionBreakdown(session, data.active, live);
   const total = sessionTime(session, data.active, live);
+  // A presença define o tempo da aula. Excluir aqui faria a próxima leitura somá-lo de novo.
+  const fromLesson = data.teachers?.some((link) => link.teacher === session.lesson?.teacher);
   return (
     <section className="surface history-detail" id="history-detail" aria-labelledby="history-detail-title">
       <header className="between surface-head">
@@ -115,7 +117,7 @@ function SessionDetail({
       )}
       <dl className="history-breakdown">
         <div>
-          <dt>Sem exercício</dt>
+          <dt>{session.lesson && !session.lesson.adopted ? 'Aula' : 'Sem exercício'}</dt>
           <dd className="figures">{duration(breakdown.other)}</dd>
         </div>
         {breakdown.attempts.map((attempt, i) => {
@@ -173,15 +175,19 @@ function SessionDetail({
           >
             Corrigir total
           </button>
-          <button
-            type="button"
-            onClick={(event) => {
-              event.currentTarget.focus();
-              onEdit({ kind: 'delete_session', session });
-            }}
-          >
-            Excluir sessão…
-          </button>
+          {fromLesson ? (
+            <p className="muted">Para retirar este tempo, altere a presença em Estudo.</p>
+          ) : (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.currentTarget.focus();
+                onEdit({ kind: 'delete_session', session });
+              }}
+            >
+              Excluir sessão…
+            </button>
+          )}
         </div>
       )}
     </section>

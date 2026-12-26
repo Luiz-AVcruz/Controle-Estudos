@@ -22,7 +22,7 @@ use std::io::Cursor;
 const LIMIT: usize = 512 * 1024 * 1024;
 const DB_NAME: &str = "horas.sqlite3";
 // Aumente a cada campo novo no estado salvo. Uma versão anterior do app descartaria o que não conhece.
-const DB_VERSION: i32 = 3;
+const DB_VERSION: i32 = 4;
 
 fn io_error(error: std::io::Error) -> String {
     format!("Falha ao acessar os arquivos do Horas: {error}")
@@ -56,6 +56,12 @@ pub fn open(path: &Path) -> Result<Data> {
     if version == 2 {
         connection
             .execute_batch(include_str!("../migrations/003.sql"))
+            .map_err(db_error)?;
+        version = 3;
+    }
+    if version == 3 {
+        connection
+            .execute_batch(include_str!("../migrations/004.sql"))
             .map_err(db_error)?;
     }
     drop(connection);

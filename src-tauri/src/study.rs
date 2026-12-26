@@ -9,6 +9,7 @@ type Id = u64;
 const MAX_SECONDS: u64 = 31 * 86400;
 const MAX_INITIAL_SECONDS: u64 = 86400;
 const MAX_GOAL_MINUTES: u32 = 1440;
+const DEFAULT_LESSON_MINUTES: u32 = 60;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -27,7 +28,45 @@ pub struct Data {
     task_order: Vec<Id>,
     category_slots: Option<[usize; 2]>,
     sessions: Vec<Session>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    teachers: Vec<TeacherLink>,
     pub active: Option<Active>,
+}
+
+/// Como as aulas de um professor do Finanças entram no estudo.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct TeacherLink {
+    teacher: String,
+    subject: Id,
+    minutes: u32,
+    since: NaiveDate,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+struct LessonLink {
+    id: String,
+    teacher: String,
+    /// A sessão já existia e continua no estudo se a aula deixar de ser realizada.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    adopted: bool,
+}
+
+/// Aula registrada no Finanças.
+pub struct AttendedLesson {
+    pub id: String,
+    pub teacher: String,
+    pub day: NaiveDate,
+    pub done: bool,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct LessonStudy {
+    pub subject: Id,
+    pub minutes: u32,
+    /// Sessão do mesmo dia que já contém o tempo da aula.
+    pub session: Option<Id>,
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -97,6 +136,8 @@ struct Session {
     other: u64,
     #[serde(default)]
     note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lesson: Option<LessonLink>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Attempt {
@@ -290,6 +331,15 @@ pub enum Action {
     DeleteSession {
         id: Id,
     },
+    LinkTeacher {
+        teacher: String,
+        subject: Id,
+        minutes: u32,
+        since: NaiveDate,
+    },
+    UnlinkTeacher {
+        teacher: String,
+    },
     SaveSessionNote {
         id: Id,
         note: String,
@@ -325,6 +375,13 @@ fn title(value: String) -> Result<String> {
         return Err("Use um título de 1 a 160 caracteres.".into());
     }
     Ok(value.into())
+}
+
+fn validate_lesson_minutes(minutes: u32) -> Result<()> {
+    if minutes == 0 || minutes > MAX_GOAL_MINUTES {
+        return Err("Use uma duração de 1 a 1.440 minutos para a aula.".into());
+    }
+    Ok(())
 }
 
 fn validate_session_note(value: &str) -> Result<()> {
@@ -482,8 +539,167 @@ impl Data {
             attempts: vec![],
             other,
             note: String::new(),
+            lesson: None,
         });
         Ok(id)
+    }
+
+    fn link_teacher(&mut self, link: TeacherLink) -> Result<()> {
+        self.open_subject(link.subject)?;
+        validate_day(link.since)?;
+        validate_lesson_minutes(link.minutes)?;
+        match self.teachers.iter_mut().find(|t| t.teacher == link.teacher) {
+            Some(current) => *current = link,
+            None => self.teachers.push(link),
+        }
+        Ok(())
+    }
+
+    /// Soma ao estudo uma aula realizada. A primeira de um professor também define o padrão dele.
+    pub fn attend_lesson(
+        &mut self,
+        lesson: &AttendedLesson,
+        study: &LessonStudy,
+        today: NaiveDate,
+    ) -> Result<()> {
+        let note = study.note.trim();
+        validate_session_note(note)?;
+        self.open_subject(study.subject)?;
+        if lesson.day > today {
+            return Err("A aula ainda não aconteceu.".into());
+        }
+        if self.lesson_session(&lesson.id).is_some() {
+            return Err("O tempo desta aula já está no estudo.".into());
+        }
+        let link = LessonLink {
+            id: lesson.id.clone(),
+            teacher: lesson.teacher.clone(),
+            adopted: study.session.is_some(),
+        };
+        if let Some(id) = study.session {
+            if self.active.as_ref().is_some_and(|a| a.session == id) {
+                return Err("Finalize a sessão antes de usá-la na aula.".into());
+            }
+            let session = self
+                .sessions
+                .iter_mut()
+                .find(|s| {
+                    s.id == id
+                        && s.day == lesson.day
+                        && s.subject == study.subject
+                        && s.lesson.is_none()
+                })
+                .ok_or("Escolha uma sessão da matéria no dia da aula.")?;
+            session.lesson = Some(link);
+            if !note.is_empty() {
+                session.note = note.into();
+            }
+        } else {
+            validate_lesson_minutes(study.minutes)?;
+            self.add_session(
+                lesson.day,
+                study.subject,
+                u64::from(study.minutes) * 60,
+                None,
+            )?;
+            if let Some(session) = self.sessions.last_mut() {
+                session.lesson = Some(link);
+                session.note = note.into();
+            }
+        }
+        if !self.teachers.iter().any(|t| t.teacher == lesson.teacher) {
+            self.link_teacher(TeacherLink {
+                teacher: lesson.teacher.clone(),
+                subject: study.subject,
+                minutes: if study.session.is_some() {
+                    DEFAULT_LESSON_MINUTES
+                } else {
+                    study.minutes
+                },
+                since: today,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn lesson_session(&self, id: &str) -> Option<&Session> {
+        self.sessions
+            .iter()
+            .find(|s| s.lesson.as_ref().is_some_and(|lesson| lesson.id == id))
+    }
+
+    /// Acompanha o que o Finanças registrou. Aula sem registro lá não muda o estudo, porque a
+    /// base escolhida pode ser outra cópia.
+    pub fn sync_lessons(&mut self, lessons: &[AttendedLesson]) -> Result<bool> {
+        let mut changed = false;
+        for lesson in lessons {
+            let default = self
+                .teachers
+                .iter()
+                .find(|t| t.teacher == lesson.teacher)
+                .cloned();
+            let position = self
+                .sessions
+                .iter()
+                .position(|s| s.lesson.as_ref().is_some_and(|l| l.id == lesson.id));
+            match (position, lesson.done) {
+                (Some(index), true) => {
+                    let session = &mut self.sessions[index];
+                    if session.lesson.as_ref().is_some_and(|l| l.adopted) {
+                        continue;
+                    }
+                    if session.day != lesson.day {
+                        session.day = lesson.day;
+                        changed = true;
+                    }
+                    if let (0, Some(default)) = (session.other, &default) {
+                        session.other = u64::from(default.minutes) * 60;
+                        changed = true;
+                    }
+                }
+                (Some(index), false) => {
+                    let session = &mut self.sessions[index];
+                    if session.lesson.as_ref().is_some_and(|l| l.adopted) {
+                        session.lesson = None;
+                        changed = true;
+                    } else if session.note.is_empty() {
+                        self.sessions.remove(index);
+                        changed = true;
+                    } else if session.other != 0 {
+                        // A anotação fica guardada, sem tempo de estudo.
+                        session.other = 0;
+                        changed = true;
+                    }
+                }
+                (None, true) => {
+                    let Some(default) = default.filter(|t| lesson.day >= t.since) else {
+                        continue;
+                    };
+                    // Um estudo da matéria no mesmo dia pode ser a própria aula. A tela pergunta.
+                    if self.sessions.iter().any(|s| {
+                        s.day == lesson.day && s.subject == default.subject && s.lesson.is_none()
+                    }) {
+                        continue;
+                    }
+                    self.add_session(
+                        lesson.day,
+                        default.subject,
+                        u64::from(default.minutes) * 60,
+                        None,
+                    )?;
+                    if let Some(session) = self.sessions.last_mut() {
+                        session.lesson = Some(LessonLink {
+                            id: lesson.id.clone(),
+                            teacher: lesson.teacher.clone(),
+                            adopted: false,
+                        });
+                    }
+                    changed = true;
+                }
+                (None, false) => {}
+            }
+        }
+        Ok(changed)
     }
 
     fn plan(&mut self, day: NaiveDate, exercise: Id) {
@@ -572,6 +788,7 @@ impl Data {
                     return Err("Finalize a sessão antes de arquivar a matéria.".into());
                 }
                 let today = now.date_naive();
+                self.teachers.retain(|teacher| teacher.subject != id);
                 self.end_subject_goals(id, today);
                 let exercises = &self.exercises;
                 self.planned.retain(|planned| {
@@ -847,8 +1064,31 @@ impl Data {
                     .iter()
                     .position(|session| session.id == id)
                     .ok_or("Sessão não encontrada.")?;
+                // A sincronização somaria de novo a aula de um professor ligado a uma matéria.
+                if self.sessions[index]
+                    .lesson
+                    .as_ref()
+                    .is_some_and(|lesson| self.teachers.iter().any(|t| t.teacher == lesson.teacher))
+                {
+                    return Err(
+                        "Este tempo vem de uma aula. Altere a presença em Estudo para retirá-lo."
+                            .into(),
+                    );
+                }
                 self.sessions.remove(index);
             }
+            Action::LinkTeacher {
+                teacher,
+                subject,
+                minutes,
+                since,
+            } => self.link_teacher(TeacherLink {
+                teacher,
+                subject,
+                minutes,
+                since,
+            })?,
+            Action::UnlinkTeacher { teacher } => self.teachers.retain(|t| t.teacher != teacher),
             Action::SaveSessionNote {
                 id,
                 note: value,
@@ -1123,6 +1363,22 @@ impl Data {
                                 .any(|e| e.id == a.exercise && e.subject == s.subject)
                     })
             })
+            && self.teachers.iter().enumerate().all(|(index, link)| {
+                self.subject(link.subject).is_ok()
+                    && validate_lesson_minutes(link.minutes).is_ok()
+                    && validate_day(link.since).is_ok()
+                    && !self.teachers[..index]
+                        .iter()
+                        .any(|other| other.teacher == link.teacher)
+            })
+            && self
+                .sessions
+                .iter()
+                .filter_map(|s| s.lesson.as_ref())
+                .map(|lesson| &lesson.id)
+                .collect::<HashSet<_>>()
+                .len()
+                == self.sessions.iter().filter(|s| s.lesson.is_some()).count()
             && self.active.as_ref().is_none_or(|a| {
                 self.sessions
                     .iter()
@@ -1145,6 +1401,107 @@ mod tests {
             month: None,
             weekdays: Some([minutes; 7]),
         }
+    }
+
+    fn attended(id: &str, day: NaiveDate, done: bool) -> AttendedLesson {
+        AttendedLesson {
+            id: id.into(),
+            teacher: "ana".into(),
+            day,
+            done,
+        }
+    }
+
+    fn lesson_data() -> (Data, NaiveDate) {
+        let now = Local.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).unwrap();
+        let mut data = Data::default();
+        let subject = Action::Subject {
+            name: "Canto".into(),
+        };
+        data.apply(subject, now, None).unwrap();
+        let link = Action::LinkTeacher {
+            teacher: "ana".into(),
+            subject: 1,
+            minutes: 50,
+            since: now.date_naive() - Duration::days(2),
+        };
+        data.apply(link, now, None).unwrap();
+        (data, now.date_naive())
+    }
+
+    #[test]
+    fn lessons_done_in_financas_count_once_and_leave_when_undone() {
+        let (mut data, today) = lesson_data();
+        data.apply(
+            uniform_goal(Some(1), 60),
+            Local.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert!(data.sync_lessons(&[attended("a", today, true)]).unwrap());
+        assert!(!data.sync_lessons(&[attended("a", today, true)]).unwrap());
+        assert_eq!(data.pending_goals(today, 0), [("Canto".to_string(), 600)]);
+        // Outra cópia da base, sem o registro, não apaga o estudo.
+        assert!(!data.sync_lessons(&[]).unwrap());
+        assert!(data
+            .sync_lessons(&[attended("a", today - Duration::days(1), true)])
+            .unwrap());
+        assert_eq!(data.sessions[0].day, today - Duration::days(1));
+        data.validate().unwrap();
+        assert!(data.sync_lessons(&[attended("a", today, false)]).unwrap());
+        assert!(data.sessions.is_empty());
+        // Anterior ao início combinado para o professor.
+        assert!(!data
+            .sync_lessons(&[attended("b", today - Duration::days(3), true)])
+            .unwrap());
+    }
+
+    #[test]
+    fn a_timed_session_is_offered_instead_of_counting_the_lesson_twice() {
+        let (mut data, today) = lesson_data();
+        let id = data.add_session(today, 1, 3000, None).unwrap();
+        let lesson = attended("a", today, true);
+        assert!(!data.sync_lessons(&[attended("a", today, true)]).unwrap());
+        let study = LessonStudy {
+            subject: 1,
+            minutes: 50,
+            session: Some(id),
+            note: "Respiração".into(),
+        };
+        data.attend_lesson(&lesson, &study, today).unwrap();
+        assert!(data.attend_lesson(&lesson, &study, today).is_err());
+        assert_eq!(data.sessions.len(), 1);
+        assert!(data.sync_lessons(&[attended("a", today, false)]).unwrap());
+        assert_eq!(data.sessions[0].other, 3000);
+        assert!(data.sessions[0].lesson.is_none());
+    }
+
+    #[test]
+    fn undoing_a_lesson_keeps_its_note_without_time() {
+        let (mut data, today) = lesson_data();
+        let study = LessonStudy {
+            subject: 1,
+            minutes: 45,
+            session: None,
+            note: "Escalas".into(),
+        };
+        let lesson = attended("a", today, true);
+        data.attend_lesson(&lesson, &study, today).unwrap();
+        assert_eq!(data.sessions[0].other, 2700);
+        let now = Local.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).unwrap();
+        let delete = Action::DeleteSession {
+            id: data.sessions[0].id,
+        };
+        assert!(data.apply(delete, now, None).is_err());
+        data.sync_lessons(&[attended("a", today, false)]).unwrap();
+        assert_eq!(
+            (data.sessions[0].other, data.sessions[0].note.as_str()),
+            (0, "Escalas")
+        );
+        data.sync_lessons(&[lesson]).unwrap();
+        assert_eq!(data.sessions[0].other, 3000);
+        let future = attended("c", today + Duration::days(1), true);
+        assert!(data.attend_lesson(&future, &study, today).is_err());
     }
 
     #[test]

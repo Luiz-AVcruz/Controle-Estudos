@@ -3,7 +3,7 @@ import type { Day } from './study';
 
 type Link = { path: string; enabled: boolean; selected: string[] };
 type Service = { id: string; name: string; lesson: boolean };
-export type Appointment = { day: Day; name: string; lesson: boolean; done: boolean };
+export type Appointment = { day: Day; name: string; lesson: boolean; done: boolean; missed: boolean };
 
 function useLink() {
   const [link, setLink] = useState<Link | null>();
@@ -69,7 +69,7 @@ export function FinanceSettings() {
         <span>
           <strong>Sincronizar aulas e serviços</strong>
           <span className="muted finance-info">
-            Mostra as datas previstas e realizadas no calendário. Sem valores ou cobranças.
+            Traz as datas para o calendário e a presença nas aulas para Estudo. Valores e cobranças ficam lá.
           </span>
         </span>
         <input
@@ -92,7 +92,7 @@ export function FinanceSettings() {
           </div>
           {services && (
             <fieldset className="finance-services" disabled={busy}>
-              <legend>Mostrar no calendário</legend>
+              <legend>Mostrar no Horas</legend>
               {!services.length && <p className="muted">Nenhuma aula ou serviço nesta base.</p>}
               {services.map(({ id, name, lesson }) => (
                 <label key={id} className="startup-toggle">
@@ -172,6 +172,7 @@ export function appointmentLabel(item: Appointment) {
 }
 
 export function appointmentStatus(item: Appointment) {
+  if (item.missed) return 'Não aconteceu';
   if (item.lesson) return item.done ? 'Realizada' : 'Prevista';
   return item.done ? 'Realizado' : 'Previsto';
 }

@@ -3,7 +3,6 @@ use chrono::{Datelike, NaiveDate};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -11,6 +10,7 @@ use std::{
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+pub(crate) mod lessons;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +33,7 @@ pub(crate) struct Event {
     day: NaiveDate,
     name: String,
     done: bool,
+    missed: bool,
     lesson: bool,
 }
 
@@ -41,10 +42,11 @@ struct Rule {
     inicio: NaiveDate,
     dias_semana: Vec<u32>,
     intervalo: Option<u32>,
+    valor_centavos: Option<i64>,
 }
 
-#[derive(Deserialize)]
-struct Pause {
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct Pause {
     inicio: NaiveDate,
     fim: NaiveDate,
 }
@@ -140,78 +142,48 @@ fn events(
         return Ok(vec![]);
     }
     let db = db(path)?;
+    let mut events: Vec<Event> = lessons::read(&db, selected, start, end)?
+        .items
+        .into_iter()
+        .map(|lesson| Event {
+            day: lesson.day,
+            name: lesson.name,
+            done: lesson.state == lessons::State::Done,
+            missed: lesson.state == lessons::State::Missed,
+            lesson: true,
+        })
+        .collect();
     let mut query = db
         .prepare(
-            "SELECT p.id, CASE p.tipo WHEN 'aulas' THEN p.conteudo->>'professor'
-                                ELSE p.conteudo->>'descricao' END,
-                p.tipo='aulas', s.tipo, s.conteudo
-         FROM registros s JOIN registros p
-           ON p.id=coalesce(s.conteudo->>'aulas',s.conteudo->>'servico')
-         WHERE s.tipo IN ('agenda_aulas','sessao_aula','sessao_servico')
-           AND p.tipo IN ('aulas','servico') AND p.id IN (SELECT value FROM json_each(?1))
+            "SELECT s.conteudo->>'data', p.conteudo->>'descricao', s.conteudo->>'estado'
+         FROM registros s JOIN registros p ON p.id=s.conteudo->>'servico'
+         WHERE s.tipo='sessao_servico' AND p.tipo='servico'
+           AND p.id IN (SELECT value FROM json_each(?1))
            AND NOT coalesce(p.conteudo->>'anulado',0)
            AND NOT coalesce(s.conteudo->>'anulado',0)
-           AND (s.tipo='agenda_aulas' OR s.conteudo->>'data' BETWEEN ?2 AND ?3
-                OR s.conteudo->>'data_original' BETWEEN ?2 AND ?3)",
+           AND s.conteudo->>'estado' IN ('prevista','realizada')
+           AND s.conteudo->>'data' >= ?2 AND s.conteudo->>'data' < ?3",
         )
         .map_err(|_| INVALID)?;
     let selected = serde_json::to_string(selected).map_err(|_| INVALID)?;
-    let mut rows = query
-        .query([
-            selected,
-            start.to_string(),
-            end.pred_opt().ok_or(INVALID)?.to_string(),
-        ])
+    let rows = query
+        .query_map([selected, start.to_string(), end.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get(1)?,
+                row.get::<_, String>(2)? == "realizada",
+            ))
+        })
         .map_err(|_| INVALID)?;
-    let mut schedules = Vec::new();
-    let mut replaced = HashSet::new();
-    let mut events = Vec::new();
-    #[derive(Deserialize)]
-    struct Session {
-        data: NaiveDate,
-        data_original: Option<NaiveDate>,
-        estado: String,
-        #[serde(default)]
-        extra: bool,
-    }
-    while let Some(row) = rows.next().map_err(|_| INVALID)? {
-        let id: String = row.get(0).map_err(|_| INVALID)?;
-        let name: String = row.get(1).map_err(|_| INVALID)?;
-        let lesson: bool = row.get(2).map_err(|_| INVALID)?;
-        let kind: String = row.get(3).map_err(|_| INVALID)?;
-        let json: String = row.get(4).map_err(|_| INVALID)?;
-        if kind == "agenda_aulas" {
-            let schedule: Schedule = serde_json::from_str(&json).map_err(|_| INVALID)?;
-            schedules.push((id, name, schedule));
-            continue;
-        }
-        let session: Session = serde_json::from_str(&json).map_err(|_| INVALID)?;
-        // Uma remarcação pode retirar do mês uma ocorrência cuja nova data fica fora da grade.
-        if lesson && !session.extra {
-            replaced.insert((id, session.data_original.ok_or(INVALID)?));
-        }
-        if (start..end).contains(&session.data)
-            && matches!(session.estado.as_str(), "prevista" | "realizada")
-        {
-            events.push(Event {
-                day: session.data,
-                name,
-                lesson,
-                done: session.estado == "realizada",
-            });
-        }
-    }
-    for (id, name, schedule) in schedules {
-        for day in start.iter_days().take_while(|d| *d < end) {
-            if schedule.includes(day) && !replaced.contains(&(id.clone(), day)) {
-                events.push(Event {
-                    day,
-                    name: name.clone(),
-                    done: false,
-                    lesson: true,
-                });
-            }
-        }
+    for row in rows {
+        let (day, name, done) = row.map_err(|_| INVALID)?;
+        events.push(Event {
+            day: day.parse().map_err(|_| INVALID)?,
+            name,
+            done,
+            missed: false,
+            lesson: false,
+        });
     }
     events.sort_by(|a, b| (a.day, &a.name, a.done).cmp(&(b.day, &b.name, b.done)));
     Ok(events)

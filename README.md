@@ -21,7 +21,7 @@ No Linux, os lembretes de estudo e os avisos dos afazeres chegam como notificaç
 Estas opções já estão no código, mas ainda não fazem parte dos instaladores:
 
 - **Despertador, no Linux:** cada aviso pode tocar um som até você desligar ou pelo tempo escolhido em **Configurações → Despertador**.
-- **Finanças:** o calendário pode mostrar aulas e serviços registrados no [Finanças](https://github.com/Luiz-AVcruz/Controle-Financas). A leitura é local, não altera a base e começa desligada. Ative em **Configurações → Integrações**.
+- **Aulas e Finanças:** o calendário pode mostrar aulas e serviços registrados no [Finanças](https://github.com/Luiz-AVcruz/Controle-Financas). Em Estudo, marque se teve aula, remarque ou ajuste os dias. A mudança vale nos dois aplicativos, e a aula realizada soma no tempo da matéria. A integração é local e começa desligada. Ative em **Configurações → Integrações**.
 
 ## Baixar
 

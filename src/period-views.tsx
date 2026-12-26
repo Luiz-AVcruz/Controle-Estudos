@@ -1,3 +1,4 @@
+import { LessonsReport } from './lessons-view';
 import { useAppointments, appointmentLabel, appointmentStatus, type Appointment } from './finance';
 import { GoalCheckbox, taskCompletion } from './tasks';
 import type { TaskToggle } from './task-form';
@@ -278,7 +279,7 @@ export function Calendar({
             {weeks.map((week) => (
               <tr key={week[0]}>
                 {week.map((day, column) => {
-                  const appointments = items?.filter((item) => item.day === day) ?? [];
+                  const appointments = items?.filter((item) => item.day === day && !item.missed) ?? [];
                   const counts = tasks ? calendarTasks(data, day, today, live) : null;
                   const seconds = activity?.timeByDay.get(day) ?? 0;
                   const goals = studies ? studyProgress(data, day, live).goalTasks : [];
@@ -544,7 +545,9 @@ function CalendarPreview({
                 <li key={index}>
                   <span>{appointmentLabel(item)}</span>
                   <small>
-                    <i className={'appointment-mark' + (item.done ? ' done' : '')} aria-hidden="true" />
+                    {!item.missed && (
+                      <i className={'appointment-mark' + (item.done ? ' done' : '')} aria-hidden="true" />
+                    )}
                     {appointmentStatus(item)}
                   </small>
                 </li>
@@ -839,8 +842,10 @@ export function Tracking({
   live,
   highlightShiftedStudy,
   openHistory,
+  receive,
 }: PeriodViewProps & {
   openHistory: (day: Day) => void;
+  receive: (value: never) => void;
 }) {
   const [period, setPeriod] = useState<Period>('week');
   const [anchor, setAnchor] = useState(selected);
@@ -918,6 +923,7 @@ export function Tracking({
             </div>
           </dl>
           <StudyChart range={range} period={period} timeByDay={report.timeByDay} />
+          <LessonsReport data={data} range={range} today={today} subject={subject.id} receive={receive} />
           <section className="subject-report" aria-labelledby="exercise-totals-title">
             <h3 id="exercise-totals-title">Tempo por exercício</h3>
             {detail.exercises.length ? (
@@ -957,7 +963,7 @@ export function Tracking({
                   <details className="session" key={session.id}>
                     <summary className="entry-summary">
                       <span>
-                        {session.id === data.active?.session ? 'Sessão aberta' : 'Sessão'}
+                        {session.id === data.active?.session ? 'Sessão aberta' : session.lesson ? 'Aula' : 'Sessão'}
                         {highlightShiftedStudy && session.studied_on && (
                           <small className="history-exercise-meta">{studyDateNote(day, session.studied_on)}</small>
                         )}
@@ -1083,6 +1089,7 @@ export function Tracking({
               </details>
             )}
           </section>
+          <LessonsReport data={data} range={range} today={today} receive={receive} />
         </>
       )}
     </section>
