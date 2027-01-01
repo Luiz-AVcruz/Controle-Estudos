@@ -246,17 +246,17 @@ export function Calendar({
           {monthLabel(month)}
         </h2>
         <div className="calendar-filters" role="group" aria-label="Mostrar no calendário">
-          <label className="timer-switch">
-            <input type="checkbox" role="switch" checked={studies} onChange={(e) => setStudies(e.target.checked)} />
+          <label className="calendar-filter">
+            <input type="checkbox" checked={studies} onChange={(e) => setStudies(e.target.checked)} />
             {t('Estudos')}
           </label>
-          <label className="timer-switch">
-            <input type="checkbox" role="switch" checked={tasks} onChange={(e) => setTasks(e.target.checked)} />
+          <label className="calendar-filter">
+            <input type="checkbox" checked={tasks} onChange={(e) => setTasks(e.target.checked)} />
             Afazeres
           </label>
           {available && (
-            <label className="timer-switch">
-              <input type="checkbox" role="switch" checked={finance} onChange={(e) => setFinance(e.target.checked)} />
+            <label className="calendar-filter">
+              <input type="checkbox" checked={finance} onChange={(e) => setFinance(e.target.checked)} />
               Serviços
             </label>
           )}
@@ -266,7 +266,7 @@ export function Calendar({
       <section className="period-view" aria-labelledby="calendar-title">
         {warning && (
           <p role="alert" className="preference-error">
-            Finanças · {warning}
+            Finanças: {warning}
           </p>
         )}
         <table
@@ -421,7 +421,7 @@ export function Calendar({
                 </span>
               </>
             )}
-            {tasks && <span>Afazeres · concluídos / total</span>}
+            {tasks && <span>Afazeres: concluídos / total</span>}
             {showFinance && !warning && (
               <>
                 <span>
@@ -637,7 +637,7 @@ function CalendarPreview({
                       )}
                       {target > 0 && (
                         <small>
-                          Meta de {duration(target)} ·{' '}
+                          Meta de {duration(target)}.{' '}
                           {dailyGoalLabel(target, studied, day, today, goalMarked(data, day, subject.id))}
                         </small>
                       )}
@@ -661,9 +661,7 @@ function CalendarPreview({
                     <span>
                       <span className="item-title">{exercise.title}</span>
                       <small>
-                        <SubjectTag data={data} id={exercise.subject}>
-                          {data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? t('Exercício')}
-                        </SubjectTag>
+                        {data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? t('Exercício')}
                       </small>
                     </span>
                   </label>
@@ -677,7 +675,7 @@ function CalendarPreview({
         <>
           <p className="preview-task-total">
             {allTasks.length
-              ? `Afazeres concluídos · ${allTasks.filter((t) => t.done).length} de ${allTasks.length}`
+              ? `Afazeres concluídos: ${allTasks.filter((t) => t.done).length} de ${allTasks.length}`
               : 'Nenhum afazer para este dia.'}
           </p>
           {studies && goalTasks.length > 0 && <small className="muted">Inclui as metas acima.</small>}
@@ -948,9 +946,7 @@ export function Tracking({
         <>
           <div className="between report-heading">
             <h3 ref={detailHeading} tabIndex={-1}>
-              <SubjectTag data={data} id={subject.id}>
-                {subject.name}
-              </SubjectTag>
+              {subject.name}
             </h3>
             <button type="button" className="text-action" onClick={() => showSubject()}>
               <span aria-hidden="true">‹ </span>
@@ -1101,7 +1097,6 @@ export function Tracking({
                           <SubjectTag data={data} id={row.id}>
                             {row.name}
                           </SubjectTag>
-                          <span aria-hidden="true"> ›</span>
                         </button>
                       </th>
                       <td role="cell">
@@ -1143,7 +1138,6 @@ export function Tracking({
                     <li key={row.id}>
                       <button type="button" className="report-subject" onClick={() => showSubject(row.id)}>
                         {row.name}
-                        <span aria-hidden="true"> ›</span>
                       </button>
                     </li>
                   ))}

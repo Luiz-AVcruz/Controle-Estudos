@@ -43,7 +43,7 @@ test('lembra aulas passadas sem confirmação ou sem o tempo no estudo', () => {
     pendingLessons(data, lessons, today).map(({ id }) => id),
     ['sem-tempo', 'sem-confirmacao'],
   );
-  assert.equal(lessonStatus(data, lessons[4], today), `Realizada · ${duration(3600)}`);
+  assert.equal(lessonStatus(data, lessons[4], today), `Realizada, ${duration(3600)}`);
   assert.equal(lessonStatus(data, lessons[3], today), 'Sem confirmação');
   assert.equal(lessonStatus(data, lessons[6], today), 'Prevista');
   const [totals] = lessonTotals(data, lessons, today);

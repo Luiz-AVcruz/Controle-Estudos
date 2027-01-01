@@ -3,7 +3,6 @@ import type { CSSProperties, Ref } from 'react';
 import { dayLabel, duration, sessionBreakdown, sessionTime, studyDateNote } from './study';
 import type { Data, Day, Session } from './study';
 import { useSay } from './space';
-import { SubjectTag } from './subject-tag';
 
 export type HistoryEditor =
   | { kind: 'manual'; day: Day }
@@ -68,11 +67,7 @@ export function HistorySessions({
                   onClick={() => setSelected(expanded ? undefined : session.id)}
                 >
                   <span>
-                    <strong>
-                      <SubjectTag data={data} id={session.subject}>
-                        {data.subjects.find((subject) => subject.id === session.subject)?.name}
-                      </SubjectTag>
-                    </strong>
+                    <strong>{data.subjects.find((subject) => subject.id === session.subject)?.name}</strong>
                     <small>{open ? 'Sessão aberta' : session.lesson ? 'Aula' : 'Encerrada'}</small>
                     {highlightShiftedStudy && session.studied_on && (
                       <small>{studyDateNote(session.day, session.studied_on)}</small>
@@ -229,7 +224,7 @@ export function HistoryExercises({
                 <strong>{exercise.title}</strong>
                 <small className="history-exercise-meta">
                   {subject}
-                  {exercise.done && ` · ${t('Concluído em')} ${dayLabel(exercise.done)}`}
+                  {exercise.done && `, ${t('Concluído em').toLowerCase()} ${dayLabel(exercise.done)}`}
                 </small>
               </span>
               <small>

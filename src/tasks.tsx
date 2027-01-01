@@ -15,7 +15,6 @@ import {
 } from './study';
 import type { Category, Day, Data, GoalTask, DailyTask, TaskStep, TaskTiming } from './study';
 import { SpaceContext, speech } from './space';
-import { SubjectTag } from './subject-tag';
 import { Grip } from './task-order';
 import { ItemActions } from './planned-items';
 import type { TaskEditor, TaskToggle, OrganizationAction } from './task-form';
@@ -26,7 +25,7 @@ const days = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domi
 function repeatLabel(weekdays: number[]) {
   if (weekdays.length === 7) return 'Todos os dias';
   if (weekdays.length === 5 && weekdays.every((day) => day <= 5)) return 'De segunda a sexta';
-  return weekdays.map((n) => days[n - 1].slice(0, 3)).join(' · ');
+  return weekdays.map((n) => days[n - 1].slice(0, 3)).join(', ');
 }
 
 export function taskCompletion(task: DailyTask, day: Day) {
@@ -178,7 +177,7 @@ export function TaskList({
           <details className="task-steps" open={!task.done}>
             <summary>
               <span>
-                <span className="sr-only">{task.title}, </span>Etapas · {task.done ? steps.length : checked.length} de{' '}
+                <span className="sr-only">{task.title}, </span>Etapas: {task.done ? steps.length : checked.length} de{' '}
                 {steps.length}
               </span>
             </summary>
@@ -225,15 +224,7 @@ export function TaskList({
         <label className="check">
           <GoalCheckbox goal={goal} day={selected} act={act} />
           <span className="goal-task-copy">
-            <span className="item-title">
-              {subject === null ? (
-                title
-              ) : (
-                <SubjectTag data={data} id={subject}>
-                  {title}
-                </SubjectTag>
-              )}
-            </span>
+            <span className="item-title">{title}</span>
             {done && <small className="muted">{timed ? 'Cumprida por tempo' : 'Cumprida manualmente'}</small>}
           </span>
           <span className="goal-task-time figures">

@@ -1,7 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Form } from './form';
 import { spaces, useSay, type Space } from './space';
-import { SubjectTag } from './subject-tag';
 import {
   openSubjects,
   subjectHue,
@@ -197,13 +196,7 @@ export function StudyTimer({
     >
       <div className="timer-header">
         <h2 ref={timerHeading} tabIndex={-1}>
-          {current ? (
-            <SubjectTag data={data} id={current.subject}>
-              {data.subjects.find((s) => s.id === current.subject)?.name}
-            </SubjectTag>
-          ) : (
-            'Cronômetro'
-          )}
+          {current ? data.subjects.find((s) => s.id === current.subject)?.name : 'Cronômetro'}
         </h2>
         {current && (
           <p

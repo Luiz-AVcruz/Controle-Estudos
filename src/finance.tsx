@@ -108,7 +108,7 @@ export function FinanceSettings() {
                       })
                     }
                   />
-                  {lesson ? 'Aula · ' : ''}
+                  {lesson ? 'Aula: ' : ''}
                   {name}
                 </label>
               ))}
@@ -168,7 +168,7 @@ export function useAppointments(start: Day, end: Day, visible: boolean) {
 }
 
 export function appointmentLabel(item: Appointment) {
-  return item.lesson ? 'Aula · ' + item.name : item.name;
+  return item.lesson ? 'Aula: ' + item.name : item.name;
 }
 
 export function appointmentStatus(item: Appointment) {

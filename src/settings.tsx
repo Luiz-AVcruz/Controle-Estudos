@@ -18,9 +18,9 @@ type Section = keyof typeof sections;
 
 const themes = {
   light: 'Claro',
-  'light-paper': 'Claro · Papel',
+  'light-paper': 'Papel',
   dark: 'Escuro',
-  'dark-moss': 'Escuro · Musgo',
+  'dark-moss': 'Musgo',
   system: 'Seguir o sistema',
 };
 

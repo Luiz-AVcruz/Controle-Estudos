@@ -50,7 +50,7 @@ import type { Data, Day, Session, Subject } from './study';
 import './style.css';
 import './themes.css';
 import './subjects.css';
-import { SubjectTag } from './subject-tag';
+import { WindowBar } from './window-bar';
 import { TaskWeek, TaskFields, TaskList } from './tasks';
 import {
   taskSubmission,
@@ -422,8 +422,15 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
   if (!snapshot)
     return (
       <main className="shell">
-        <h1>Horas</h1>
-        <p role={error ? 'alert' : 'status'}>{error || 'Abrindo o Horas…'}</p>
+        <WindowBar>
+          <h1 className="brand">
+            <img src={appIcon} width="22" height="22" alt="" />
+            Horas
+          </h1>
+        </WindowBar>
+        <p className="opening" role={error ? 'alert' : 'status'}>
+          {error || 'Abrindo o Horas…'}
+        </p>
       </main>
     );
 
@@ -794,9 +801,9 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
 
   return (
     <main className="shell">
-      <header className="top">
+      <WindowBar>
         <h1 className="brand">
-          <img src={appIcon} width="30" height="30" alt="" />
+          <img src={appIcon} width="22" height="22" alt="" />
           Horas
         </h1>
         <div className="period-choice space-choice" role="group" aria-label="Espaço">
@@ -838,7 +845,7 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
             Configurações
           </button>
         </nav>
-      </header>
+      </WindowBar>
       {error && !editor && !lessonForm && (
         <p role="alert" className="message error">
           {error}
@@ -1090,13 +1097,10 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
                               <span>
                                 <span className="item-title">{exercise.title}</span>
                                 <small>
-                                  <SubjectTag data={data} id={exercise.subject}>
-                                    {subjectName(exercise.subject)}
-                                  </SubjectTag>
+                                  {subjectName(exercise.subject)}
                                   {time > 0 && (
                                     <>
-                                      {' '}
-                                      · <span className="figures">{duration(time)}</span>
+                                      , <span className="figures">{duration(time)}</span>
                                     </>
                                   )}
                                 </small>
@@ -1215,11 +1219,7 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
       )}
       {current && sessionBar && !otherRunning && (
         <SessionBar
-          subject={
-            <SubjectTag data={data} id={current.subject}>
-              {subjectName(current.subject)}
-            </SubjectTag>
-          }
+          subject={subjectName(current.subject)}
           exercise={exerciseTitle(currentExercise)}
           elapsed={sessionTime(current, active, live)}
           running={running}
@@ -1376,13 +1376,13 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
               ) : editor.kind === 'finish_note' || editor.kind === 'session_note' ? (
                 <>
                   <p className="muted">
-                    {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)} ·{' '}
+                    {subjectName(editor.session.subject)}, {dayLabel(editor.session.day)},{' '}
                     {duration(sessionTime(editor.session))}
                   </p>
                   {editor.kind === 'finish_note' && editor.next && (
                     <p>
                       {t('Próxima matéria:')} <strong>{subjectName(editor.next.subject)}</strong>
-                      {editor.next.exercise !== undefined && ` · ${exerciseTitle(editor.next.exercise)}`}
+                      {editor.next.exercise !== undefined && `, ${exerciseTitle(editor.next.exercise)}`}
                     </p>
                   )}
                   <label>
@@ -1401,7 +1401,7 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
               ) : editor.kind === 'delete_session' ? (
                 <>
                   <p>
-                    {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)} ·{' '}
+                    {subjectName(editor.session.subject)}, {dayLabel(editor.session.day)},{' '}
                     {duration(sessionTime(editor.session))}
                   </p>
                   <p>O tempo da sessão e de suas tentativas será excluído.</p>
@@ -1489,7 +1489,7 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
               ) : editor.kind === 'correction' ? (
                 <>
                   <p className="muted">
-                    {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)}
+                    {subjectName(editor.session.subject)}, {dayLabel(editor.session.day)}
                   </p>
                   <div className="inline">
                     <label>
@@ -1550,7 +1550,7 @@ function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void 
                     </option>
                     {reusable.map((e) => (
                       <option value={e.id} key={e.id}>
-                        {subjectName(e.subject)} · {e.title}
+                        {subjectName(e.subject)}: {e.title}
                       </option>
                     ))}
                   </select>

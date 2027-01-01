@@ -385,6 +385,11 @@ fn main() {
                 .build(),
         )
         .setup(|app| {
+            // No Linux, mover, maximizar e fechar ficam no cabeçalho da interface.
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                window.set_decorations(false)?;
+            }
             let data = app.path().app_data_dir()?;
             let backups = app.path().home_dir()?.join("Misc/Backups/Horas");
             let mut stores = Vec::new();

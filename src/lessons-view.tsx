@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { Form } from './form';
 import { ItemMenu } from './planned-items';
-import { SubjectTag } from './subject-tag';
 import './lessons.css';
 import {
   agendaLabel,
@@ -170,24 +169,16 @@ export function LessonsPanel({
     return (
       <li className="lesson-row" key={lesson.id} data-state={lesson.state}>
         <span className="lesson-text">
-          <span className="item-title">
-            {subjectName ? (
-              <SubjectTag data={data} id={subject}>
-                {title}
-              </SubjectTag>
-            ) : (
-              title
-            )}
-          </span>
+          <span className="item-title">{title}</span>
           <small>
             {dated && (
               <>
                 <time dateTime={lesson.day}>{dayLabel(lesson.day, true)}</time>
-                {lesson.state === 'done' && ' · '}
+                {lesson.state === 'done' && ', '}
               </>
             )}
             {(!dated || lesson.state === 'done') && lessonStatus(data, lesson, today)}
-            {lesson.extra && ' · extra'}
+            {lesson.extra && ', extra'}
           </small>
         </span>
         {(confirmable || missingTime) && (
@@ -327,7 +318,7 @@ function AttendFields({ data, lesson, teacher }: { data: Data; lesson: Lesson; t
   return (
     <>
       <p className="muted">
-        {lesson.name} · <time dateTime={lesson.day}>{fullDayLabel(lesson.day)}</time>
+        {lesson.name}, <time dateTime={lesson.day}>{fullDayLabel(lesson.day)}</time>
       </p>
       <SubjectField subjects={openSubjects(data)} value={subject} onChange={setSubject} />
       {candidates.length > 0 && (
@@ -534,8 +525,8 @@ function ManageTeachers({
             <p>{teacher.agenda ? agendaLabel(teacher.agenda, today) : 'Sem dias fixos'}</p>
             {pauses.length > 0 && <p className="muted">Pausa: {pauses.map(pauseLabel).join(', ')}</p>}
             <p className="muted">
-              {link ? `${subject} · ${duration(link.minutes * 60)} por aula` : 'Ainda não soma no estudo'}
-              {' · '}
+              {link ? `${subject}, ${duration(link.minutes * 60)} por aula` : 'Ainda não soma no estudo'}
+              {', '}
               {teacher.credits} {Math.abs(teacher.credits) === 1 ? 'crédito' : 'créditos'}
             </p>
             <div className="inline">
@@ -721,7 +712,7 @@ export function LessonDialog({
               {form.kind === 'move' && (
                 <>
                   <p className="muted">
-                    {lesson!.name} · {fullDayLabel(lesson!.day)}
+                    {lesson!.name}, {fullDayLabel(lesson!.day)}
                   </p>
                   <DateField name="day" label="Nova data" value={lesson!.day} />
                 </>
@@ -853,7 +844,7 @@ export function LessonsReport({
             <li className="between" key={row.id}>
               <span>
                 {row.name}
-                <small>{parts.join(' · ')}</small>
+                <small>{parts.join(', ')}</small>
               </span>
               <strong className="figures">{row.seconds ? totalDuration(row.seconds) : '—'}</strong>
             </li>

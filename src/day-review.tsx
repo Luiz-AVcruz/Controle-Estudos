@@ -62,7 +62,7 @@ function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: 
                 <span className="figures">{duration(studied)}</span>
                 {target > 0 && (
                   <small>
-                    Meta de {duration(target)} ·{' '}
+                    Meta de {duration(target)}.{' '}
                     {dailyGoalLabel(target, studied, day, today, goalMarked(data, day, subject.id))}
                   </small>
                 )}
