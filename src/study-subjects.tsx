@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent, RefObject } from 'react';
 import { ItemMenu } from './planned-items';
+import { useSay } from './space';
 import { SubjectTag } from './subject-tag';
 import { dailyGoalLabel, dailyGoalStatus, duration, studyDayAction, subjectHue } from './study';
 import type { Data, GoalTask, Day, Subject } from './study';
@@ -44,6 +45,7 @@ export function StudySubjects({
   archive: (subject: Subject) => void;
   restore: (id: number) => void;
 }) {
+  const t = useSay();
   const list = useRef<HTMLUListElement>(null);
   const pointer = useRef<{ id: number; subject: number; x: number; y: number } | undefined>(undefined);
   const moved = useRef(false);
@@ -104,7 +106,7 @@ export function StudySubjects({
     if (position === from || position === from + 1) return;
     if (await move(id, subjects[position]?.id ?? null)) {
       const destination = position > from ? position : position + 1;
-      setAnnouncement(`${subjects[from].name} movida para a posição ${destination}.`);
+      setAnnouncement(`${subjects[from].name} ${t('movida para a posição')} ${destination}.`);
       requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-subject="${id}"] summary`)?.focus());
     }
   }
@@ -113,10 +115,10 @@ export function StudySubjects({
     <section className="surface desk-subjects" aria-labelledby="desk-subjects">
       <div className="between surface-head">
         <h3 id="desk-subjects" ref={heading} tabIndex={-1}>
-          Matérias
+          {t('Matérias')}
         </h3>
         <button type="button" className={`${subjects.length ? 'text-action' : 'primary'} add-action`} onClick={add}>
-          Nova matéria
+          {t('Nova matéria')}
         </button>
       </div>
       {switchBlock && (
@@ -124,7 +126,7 @@ export function StudySubjects({
           {switchBlock}
         </p>
       )}
-      {!subjects.length && <p className="muted">Adicione uma matéria para começar a cronometrar.</p>}
+      {!subjects.length && <p className="muted">{t('Adicione uma matéria para começar a cronometrar.')}</p>}
       <ul className="subject-list" role="list" ref={list} data-dragging={!!drag || undefined}>
         {subjects.map((subject, index) => {
           const goal = goalTasks.find((item) => item.subject === subject.id);
@@ -270,7 +272,9 @@ export function StudySubjects({
       </ul>
       {archived.length > 0 && (
         <details className="archived-subjects">
-          <summary>{archived.length === 1 ? '1 matéria arquivada' : `${archived.length} matérias arquivadas`}</summary>
+          <summary>
+            {archived.length} {t(archived.length === 1 ? 'matéria arquivada' : 'matérias arquivadas')}
+          </summary>
           <ul className="report-lines">
             {archived.map((subject) => (
               <li className="between" key={subject.id}>

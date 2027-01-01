@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react';
 import type { CSSProperties, Ref } from 'react';
 import { dayLabel, duration, sessionBreakdown, sessionTime, studyDateNote } from './study';
 import type { Data, Day, Session } from './study';
+import { useSay } from './space';
 import { SubjectTag } from './subject-tag';
 
 export type HistoryEditor =
@@ -104,6 +105,7 @@ function SessionDetail({
   session: Session;
   onEdit: (editor: HistoryEditor) => void;
 }) {
+  const t = useSay();
   const open = session.id === data.active?.session;
   const breakdown = sessionBreakdown(session, data.active, live);
   const total = sessionTime(session, data.active, live);
@@ -122,7 +124,7 @@ function SessionDetail({
       )}
       <dl className="history-breakdown">
         <div>
-          <dt>{session.lesson && !session.lesson.adopted ? 'Aula' : 'Sem exercício'}</dt>
+          <dt>{session.lesson && !session.lesson.adopted ? 'Aula' : t('Sem exercício')}</dt>
           <dd className="figures">{duration(breakdown.other)}</dd>
         </div>
         {breakdown.attempts.map((attempt, i) => {
@@ -159,7 +161,7 @@ function SessionDetail({
         </div>
       )}
       {open ? (
-        <p className="muted">Finalize a sessão em Estudo para corrigir o tempo.</p>
+        <p className="muted">{t('Finalize a sessão em Estudo para corrigir o tempo.')}</p>
       ) : (
         <div className="inline history-actions">
           <button
@@ -204,6 +206,7 @@ export function HistoryExercises({
   live,
   highlightShiftedStudy,
 }: HistoryProps & { highlightShiftedStudy: boolean }) {
+  const t = useSay();
   const attemptsByExercise = new Map<number, { day: Day; studiedOn?: Day; seconds: number }[]>();
   for (const session of data.sessions) {
     for (const attempt of sessionBreakdown(session, data.active, live).attempts) {
@@ -215,7 +218,7 @@ export function HistoryExercises({
 
   return (
     <section className="surface history-exercises" aria-labelledby="history-title">
-      {!data.exercises.length && <p className="muted">Nenhum exercício registrado.</p>}
+      {!data.exercises.length && <p className="muted">{t('Nenhum exercício registrado.')}</p>}
       {data.exercises.map((exercise) => {
         const attempts = (attemptsByExercise.get(exercise.id) ?? []).sort((a, b) => b.day.localeCompare(a.day));
         const subject = data.subjects.find((subject) => subject.id === exercise.subject)?.name;
@@ -226,7 +229,7 @@ export function HistoryExercises({
                 <strong>{exercise.title}</strong>
                 <small className="history-exercise-meta">
                   {subject}
-                  {exercise.done && ` · Concluído em ${dayLabel(exercise.done)}`}
+                  {exercise.done && ` · ${t('Concluído em')} ${dayLabel(exercise.done)}`}
                 </small>
               </span>
               <small>

@@ -1,5 +1,5 @@
 use crate::schedule::{valid_time, valid_weekdays};
-use crate::{study::Result, App};
+use crate::{space::Space, study::Result, App};
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -57,6 +57,8 @@ struct Reminder {
     enabled: bool,
     #[serde(default)]
     urgent: bool,
+    #[serde(default)]
+    space: Space,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -70,6 +72,7 @@ impl Reminder {
     fn same_schedule(&self, other: &Self) -> bool {
         self.id == other.id
             && self.kind == other.kind
+            && self.space == other.space
             && self.time == other.time
             && self.weekdays == other.weekdays
     }
@@ -385,16 +388,19 @@ fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
     let reminder_result = send_due(&state, now, |reminder| match reminder.kind {
         ReminderKind::Study => alert(
             app,
-            "Hora de estudar",
+            match reminder.space {
+                Space::Study => "Hora de estudar",
+                Space::Work => "Hora de trabalhar",
+            },
             "Abra o Horas para começar uma sessão.",
             reminder.urgent,
         ),
         ReminderKind::Goals => {
             let app_state = app.state::<App>();
             let goals = {
-                let store = app_state.0.lock().map_err(|_| "Estado indisponível.")?;
-                let live = store.running.map_or(0, |since| since.elapsed().as_secs());
-                store.data.pending_goals(now.date_naive(), live)
+                let spaces = app_state.0.lock().map_err(|_| "Estado indisponível.")?;
+                let store = spaces.store(reminder.space);
+                store.data.pending_goals(now.date_naive(), store.elapsed())
             };
             if goals.is_empty() {
                 return Ok(());
@@ -404,18 +410,38 @@ fn deliver(app: &AppHandle, now: DateTime<Local>) -> Result<()> {
                 .map(|(name, seconds)| format!("{name} · faltam {} min", seconds.div_ceil(60)))
                 .collect::<Vec<_>>()
                 .join("\n");
-            alert(app, "Metas pendentes", &body, reminder.urgent)
+            alert(
+                app,
+                &reminder.space.title("Metas pendentes"),
+                &body,
+                reminder.urgent,
+            )
         }
     });
-    let app_state = app.state::<App>();
-    let tasks = {
-        let store = app_state.0.lock().map_err(|_| "Estado indisponível.")?;
-        store.data.due_tasks(now)
-    };
-    let task_result = send_due_tasks(&state, now, tasks, |title, urgent| {
-        alert(app, "Afazer pendente", &title, urgent)
-    });
-    reminder_result.and(task_result)
+    let mut result = reminder_result;
+    for space in [Space::Study, Space::Work] {
+        let tasks = {
+            let app_state = app.state::<App>();
+            let spaces = app_state.0.lock().map_err(|_| "Estado indisponível.")?;
+            tagged_tasks(space, spaces.store(space).data.due_tasks(now))
+        };
+        let sent = send_due_tasks(&state, now, tasks, |title, urgent| {
+            alert(app, &space.title("Afazer pendente"), &title, urgent)
+        });
+        result = result.and(sent);
+    }
+    result
+}
+
+/// Os dois bancos numeram os afazeres a partir de 1. O prefixo separa os avisos já entregues.
+fn tagged_tasks(space: Space, tasks: Vec<(String, String, bool)>) -> Vec<(String, String, bool)> {
+    match space {
+        Space::Study => tasks,
+        Space::Work => tasks
+            .into_iter()
+            .map(|(source, title, urgent)| (format!("trabalho:{source}"), title, urgent))
+            .collect(),
+    }
 }
 
 fn escape_markup(value: &str) -> String {
@@ -514,6 +540,7 @@ mod tests {
             .unwrap();
         let mut saved: Saved = serde_json::from_str(r#"{"startup":"tray","reminders":[{"id":1,"kind":"study","time":"18:30","weekdays":[1],"enabled":true}]}"#).unwrap();
         assert_eq!(due(&saved, day).len(), 1);
+        assert!(saved.preferences.reminders[0].space == Space::Study);
         saved.preferences.validate().unwrap();
         assert!(saved.preferences.startup == Startup::Window);
         saved.delivered.insert(1, day.date_naive());
@@ -551,6 +578,31 @@ mod tests {
             .unwrap()
             .warning
             .is_none());
+    }
+
+    #[test]
+    fn both_spaces_notify_tasks_that_share_a_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = PreferencesState::open(dir.path().join("preferencias.json"));
+        let now = Local::now();
+        let mut sent = Vec::new();
+        for _ in 0..2 {
+            for space in [Space::Study, Space::Work] {
+                let tasks = tagged_tasks(space, vec![("1".into(), "Revisar".into(), false)]);
+                send_due_tasks(&state, now, tasks, |_, _| {
+                    sent.push(space.title("Afazer pendente"));
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
+        assert_eq!(sent, ["Afazer pendente", "Afazer pendente · Trabalho"]);
+        let file = state.0.lock().unwrap();
+        let time = now.format("%H:%M");
+        assert!(file
+            .saved
+            .delivered_tasks
+            .contains_key(&format!("1:{time}")));
     }
 
     #[test]

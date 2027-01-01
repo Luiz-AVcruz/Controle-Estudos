@@ -20,6 +20,7 @@ No Linux, os lembretes de estudo e os avisos dos afazeres chegam como notificaç
 
 Estas opções já estão no código, mas ainda não fazem parte dos instaladores:
 
+- **Estudo e Trabalho:** alterne no topo da janela entre dois espaços com dados separados. Em Trabalho, as matérias viram projetos e os exercícios viram tarefas. Só um cronômetro conta por vez, e os avisos dos dois espaços chegam com qualquer um aberto.
 - **Despertador, no Linux:** cada aviso pode tocar um som até você desligar ou pelo tempo escolhido em **Configurações → Despertador**.
 - **Aulas e Finanças:** o calendário pode mostrar aulas e serviços registrados no [Finanças](https://github.com/Luiz-AVcruz/Controle-Financas). Em Estudo, marque se teve aula, remarque ou ajuste os dias. A mudança vale nos dois aplicativos, e a aula realizada soma no tempo da matéria. A integração é local e começa desligada. Ative em **Configurações → Integrações**.
 
@@ -46,7 +47,7 @@ Para compilar o app e gerar um pacote `.deb`, rode `npm run tauri -- build`. O e
 
 ## Dados locais
 
-O app funciona offline e guarda os registros em SQLite, normalmente em `~/.local/share/dev.luizavcruz.horas/`. Em **Configurações → Dados e backup**, você pode criar um backup em `~/Misc/Backups/Horas/` ou restaurar um arquivo. O backup inclui as revisões e os áudios. Pause a sessão antes de restaurar.
+O app funciona offline e guarda os registros em SQLite, normalmente em `~/.local/share/dev.luizavcruz.horas/`. Em **Configurações → Dados e backup**, você pode criar um backup em `~/Misc/Backups/Horas/` ou restaurar um arquivo. O backup inclui os dois espaços, com as revisões e os áudios. Pause a sessão antes de restaurar.
 
 ## Desenvolvimento
 

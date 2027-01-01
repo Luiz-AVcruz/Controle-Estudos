@@ -221,6 +221,13 @@ input[type='checkbox'] {
   margin-block-start: -0.2rem;
 }
 
+.space-choice {
+  margin-inline: 0.6rem auto;
+}
+.space-choice button {
+  padding: 0.3rem 0.7rem;
+}
+
 nav {
   display: flex;
   flex-wrap: wrap;
@@ -1007,6 +1014,11 @@ input[role='switch']:checked::before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.session-bar-space {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 .session-bar-clock {
   font-size: 1.2rem;

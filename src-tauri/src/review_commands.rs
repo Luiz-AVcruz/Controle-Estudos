@@ -31,8 +31,8 @@ pub(crate) fn open_review(
     editor: State<ReviewEditor>,
     day: NaiveDate,
 ) -> Result<storage::Review> {
-    let store = app.0.lock().map_err(|_| "Estado indisponível.")?;
-    let review = storage::review(&store.path, day)?;
+    let spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
+    let review = storage::review(&spaces.current().path, day)?;
     editor.0.store(true, Ordering::Relaxed);
     Ok(review)
 }
@@ -44,8 +44,9 @@ pub(crate) fn close_review(editor: State<ReviewEditor>) {
 
 #[tauri::command]
 pub(crate) fn load_review_audio(app: State<App>, day: NaiveDate) -> Result<Response> {
-    let store = app.0.lock().map_err(|_| "Estado indisponível.")?;
-    let bytes = storage::review_audio(&store.path, day)?.ok_or("Áudio da revisão indisponível.")?;
+    let spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
+    let bytes = storage::review_audio(&spaces.current().path, day)?
+        .ok_or("Áudio da revisão indisponível.")?;
     Ok(Response::new(bytes))
 }
 
@@ -84,13 +85,18 @@ pub(crate) fn save_review(app: State<App>, request: Request<'_>) -> Result<stora
         (AudioEdit::Replace, bytes) => storage::AudioChange::Replace(bytes),
         _ => return Err("Áudio da revisão inválido.".into()),
     };
-    let mut store = app.0.lock().map_err(|_| "Estado indisponível.")?;
-    let review =
-        storage::save_review(&store.path, draft.day, &draft.note, &draft.next_step, audio)?;
+    let mut spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
+    let review = storage::save_review(
+        &spaces.current().path,
+        draft.day,
+        &draft.note,
+        &draft.next_step,
+        audio,
+    )?;
     if review.is_empty() {
-        store.review_days.remove(&draft.day);
+        spaces.current_mut().review_days.remove(&draft.day);
     } else {
-        store.review_days.insert(draft.day);
+        spaces.current_mut().review_days.insert(draft.day);
     }
     Ok(review)
 }
@@ -104,9 +110,9 @@ pub(crate) async fn export_review(
     tauri::async_runtime::spawn_blocking(move || {
         let app = window.state::<App>();
         let (review, audio) = {
-            let store = app.0.lock().map_err(|_| "Estado indisponível.")?;
-            let review = storage::review(&store.path, day)?;
-            let audio = storage::review_audio(&store.path, day)?;
+            let spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
+            let review = storage::review(&spaces.current().path, day)?;
+            let audio = storage::review_audio(&spaces.current().path, day)?;
             (review, audio)
         };
         let name = format!("horas-{day}");

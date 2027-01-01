@@ -3,8 +3,9 @@
 
 use super::{db, finance_link, Link, Pause, Rule, Schedule, INVALID};
 use crate::{
-    study::{AttendedLesson, LessonStudy, Result},
-    App, Snapshot,
+    space::{Snapshot, Space, Spaces},
+    study::{AttendedLesson, Data, LessonStudy, Result},
+    App,
 };
 use chrono::NaiveDate;
 use rusqlite::Connection;
@@ -353,18 +354,29 @@ fn load(
             done: lesson.state == State::Done && !lesson.removed,
         })
         .collect();
-    let snapshot = window
-        .state::<App>()
-        .0
-        .lock()
-        .map_err(|_| "Estado indisponível.")?
-        .change(|data| data.sync_lessons(&states))?;
+    let snapshot = change_study(
+        &mut *window
+            .state::<App>()
+            .0
+            .lock()
+            .map_err(|_| "Estado indisponível.")?,
+        |data| data.sync_lessons(&states),
+    )?;
     Ok(LessonsReply {
         teachers: lessons.teachers,
         items: lessons.items,
         editable: root(&link.path).is_some() && bridge(window).is_some(),
         snapshot,
     })
+}
+
+/// As aulas pertencem ao estudo, qualquer que seja o espaço aberto.
+fn change_study(
+    spaces: &mut Spaces,
+    edit: impl FnOnce(&mut Data) -> Result<bool>,
+) -> Result<Option<Snapshot>> {
+    let changed = spaces.store_mut(Space::Study).change(edit)?;
+    Ok(changed.then(|| spaces.snapshot_of(Space::Study)))
 }
 
 #[tauri::command]
@@ -562,9 +574,13 @@ pub(crate) async fn change_lesson(
         // Confere o estudo antes, para não gravar a presença e recusar o tempo em seguida.
         if let Some((lesson, study)) = &attended {
             let app = window.state::<App>();
-            let store = app.0.lock().map_err(|_| "Estado indisponível.")?;
+            let spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
             let today = now.date_naive();
-            store.data.clone().attend_lesson(lesson, study, today)?;
+            spaces
+                .store(Space::Study)
+                .data
+                .clone()
+                .attend_lesson(lesson, study, today)?;
         }
         let schedule = match &change {
             LessonChange::Agenda { teacher, .. } => stored_schedule(&link.path, teacher)?,
@@ -577,15 +593,17 @@ pub(crate) async fn change_lesson(
             write(&bridge, root, request)?;
         }
         let recorded = match &attended {
-            Some((lesson, study)) => window
-                .state::<App>()
-                .0
-                .lock()
-                .map_err(|_| "Estado indisponível.")?
-                .change(|data| {
+            Some((lesson, study)) => change_study(
+                &mut *window
+                    .state::<App>()
+                    .0
+                    .lock()
+                    .map_err(|_| "Estado indisponível.")?,
+                |data| {
                     data.attend_lesson(lesson, study, now.date_naive())
                         .map(|()| true)
-                })?,
+                },
+            )?,
             None => None,
         };
         let reply = load(&window, &link, start, end)?;

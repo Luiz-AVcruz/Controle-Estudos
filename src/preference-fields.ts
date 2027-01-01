@@ -1,6 +1,9 @@
+import type { Space } from './space.ts';
+
 export type Reminder = {
   id: number;
   kind: 'study' | 'goals';
+  space: Space;
   time: string;
   weekdays: number[];
   enabled: boolean;

@@ -254,6 +254,7 @@ pub(super) fn validate_reviews(connection: &Connection) -> Result<BTreeSet<Naive
 pub(super) fn copy_reviews(
     source: &Connection,
     destination: &rusqlite::Transaction<'_>,
+    schema: &str,
     days: &BTreeSet<NaiveDate>,
 ) -> Result<()> {
     for day in days {
@@ -273,7 +274,7 @@ pub(super) fn copy_reviews(
             .map_err(db_error)?;
         destination
             .execute(
-                "INSERT INTO study_reviews (day,note,next_step,audio_format,audio) VALUES (?1,?2,?3,?4,?5)",
+                &format!("INSERT INTO {schema}.study_reviews (day,note,next_step,audio_format,audio) VALUES (?1,?2,?3,?4,?5)"),
                 params![day.to_string(), note, next_step, format, audio],
             )
             .map_err(db_error)?;

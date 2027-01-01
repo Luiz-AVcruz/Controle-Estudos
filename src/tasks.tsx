@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
   categoryOrder,
   STUDY_GROUP,
@@ -14,6 +14,7 @@ import {
   duration,
 } from './study';
 import type { Category, Day, Data, GoalTask, DailyTask, TaskStep, TaskTiming } from './study';
+import { SpaceContext, speech } from './space';
 import { SubjectTag } from './subject-tag';
 import { Grip } from './task-order';
 import { ItemActions } from './planned-items';
@@ -95,6 +96,9 @@ export function TaskList({
   openEditor: (editor: TaskEditor) => void;
   act: (action: TaskToggle | OrganizationAction) => Promise<boolean>;
 }) {
+  const space = useContext(SpaceContext);
+  // As categorias de cada espaço têm numeração própria.
+  const foldedKey = space === 'work' ? 'horas.folded-work' : 'horas.folded';
   const taskFocus = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (!busy && taskFocus.current) {
@@ -247,7 +251,7 @@ export function TaskList({
     const items = study ? [] : pending.filter((item) => (item.category ?? null) === group);
     const ids = items.map((t) => t.id);
     const label = study
-      ? 'Metas de estudo'
+      ? speech[space]('Metas de estudo')
       : (category?.name ?? (categories.length ? 'Sem categoria' : 'Outros afazeres'));
     const key = study ? 'horas.study-goals' : 'horas.category.' + (group ?? 'none');
     const expanded = !folded.has(key);
@@ -289,7 +293,7 @@ export function TaskList({
 
   const [folded, setFolded] = useState<Set<string>>(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem('horas.folded') ?? '[]'));
+      return new Set(JSON.parse(localStorage.getItem(foldedKey) ?? '[]'));
     } catch {
       return new Set();
     }
@@ -299,7 +303,7 @@ export function TaskList({
     if (!next.delete(key)) next.add(key);
     setFolded(next);
     try {
-      localStorage.setItem('horas.folded', JSON.stringify([...next]));
+      localStorage.setItem(foldedKey, JSON.stringify([...next]));
     } catch {
       /* Disponível nesta janela. */
     }
