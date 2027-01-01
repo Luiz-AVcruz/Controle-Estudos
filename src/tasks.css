@@ -2,11 +2,8 @@
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 1px;
-  margin-bottom: 1.1rem;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
+  border-block-start: 1px solid var(--rule);
   background: var(--rule);
-  box-shadow: var(--panel-shadow);
 }
 .task-week button {
   display: grid;
@@ -19,12 +16,6 @@
   background: var(--calendar-sheet);
   font-size: 0.87rem;
   font-variant-numeric: tabular-nums;
-}
-.task-week button:first-child {
-  border-radius: calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px);
-}
-.task-week button:last-child {
-  border-radius: 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0;
 }
 .task-date {
   display: flex;
@@ -53,6 +44,9 @@
 }
 .task-week button:focus-visible {
   outline-offset: -2px;
+}
+.tasks-view > .surface {
+  flex: 1;
 }
 .task-list {
   container: task-list / inline-size;

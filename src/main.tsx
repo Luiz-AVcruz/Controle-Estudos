@@ -1,7 +1,15 @@
 import { AlarmDialog } from './alarm';
-import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { StrictMode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { Form } from './form';
-import { SessionBar, StudyTimer, useStudyClock, type TimerAction } from './study-timer';
+import {
+  OtherSessionBar,
+  SessionBar,
+  StudyTimer,
+  useStudyClock,
+  type OtherSession,
+  type TimerAction,
+} from './study-timer';
+import { SpaceContext, spaces, speech, useSay, type Space } from './space';
 import { createRoot } from 'react-dom/client';
 import { ItemActions, PlannedItems } from './planned-items';
 import { Settings, readPreference, readTheme } from './settings';
@@ -42,7 +50,7 @@ import type { Data, Day, Session, Subject } from './study';
 import './style.css';
 import './themes.css';
 import './subjects.css';
-import { SubjectTag } from './subject-tag';
+import { WindowBar } from './window-bar';
 import { TaskWeek, TaskFields, TaskList } from './tasks';
 import {
   taskSubmission,
@@ -69,7 +77,17 @@ type Editor =
   | { kind: 'switch_subject'; subject: number; next?: Start }
   | { kind: 'finish_note'; session: Session; next?: Start }
   | HistoryEditor;
-type Snapshot = { data: Data; interrupted: boolean; elapsed: number; today: Day; review_days: Day[] };
+type Snapshot = {
+  space: Space;
+  data: Data;
+  interrupted: boolean;
+  elapsed: number;
+  today: Day;
+  review_days: Day[];
+  other: OtherSession | null;
+};
+/** O que a janela mostra ao trocar de espaço. Na abertura, só o espaço é conhecido. */
+type Opened = { space: Space; snapshot?: Snapshot; view?: View; timer?: boolean };
 type Action =
   | { type: 'subject'; name: string }
   | { type: 'goal'; day: Day; subject: number; minutes: number | null }
@@ -106,11 +124,16 @@ declare global {
 
 const goalAdjustment = (day: Day, minutes: number | null, subject?: number): Action =>
   subject === undefined ? { type: 'daily_goal_override', day, minutes } : { type: 'goal', day, subject, minutes };
+// O backend recusa com este texto quando a sessão do outro espaço está contando.
+const OTHER_RUNNING = 'OUTRO_ESPACO_EM_ANDAMENTO';
+const CANCELLED = Symbol('cancelado');
+
 function Subjects({ subjects }: { subjects: Subject[] }) {
+  const t = useSay();
   return (
-    <select name="subject" aria-label="Matéria" required defaultValue="" disabled={!subjects.length}>
+    <select name="subject" aria-label={t('Matéria')} required defaultValue="" disabled={!subjects.length}>
       <option value="" disabled>
-        Selecionar matéria
+        {t('Selecionar matéria')}
       </option>
       {subjects.map((s) => (
         <option key={s.id} value={s.id}>
@@ -121,10 +144,12 @@ function Subjects({ subjects }: { subjects: Subject[] }) {
   );
 }
 
-function App() {
-  const [snapshot, setSnapshot] = useState<Snapshot>();
+function App({ opened, open }: { opened: Opened; open: (opened: Opened) => void }) {
+  const { space } = opened;
+  const t = speech[space];
+  const [snapshot, setSnapshot] = useState(opened.snapshot);
   const [day, setDay] = useState<Day>();
-  const [view, setView] = useState<View>('plan');
+  const [view, setView] = useState<View>(opened.view ?? 'plan');
   const [historyMode, setHistoryMode] = useState<'sessions' | 'exercises'>('sessions');
   const [calendarDestination, setCalendarDestination] = useState<'plan' | 'tasks' | 'history'>('plan');
   const [error, setError] = useState('');
@@ -152,7 +177,10 @@ function App() {
   const taskHeading = useRef<HTMLHeadingElement>(null);
   const sessionsHeading = useRef<HTMLHeadingElement>(null);
   const focusDay = useRef(false);
-  const focusTimer = useRef(false);
+  const focusTimer = useRef(!!opened.timer);
+  const spaceButton = useRef<HTMLButtonElement>(null);
+  const [takeover, setTakeover] = useState<(accepted: boolean) => void>();
+  const takeoverDialog = useRef<HTMLDialogElement>(null);
   const [timerVisible, setTimerVisible] = useState(true);
   const sessionOpen = !!snapshot?.data.active;
   const tauri = window.__TAURI__;
@@ -162,7 +190,11 @@ function App() {
     setSnapshot(value);
   }
 
-  const lessons = useLessons<Snapshot>(snapshot && lessonsRange(day ?? today, today), view, receive);
+  const lessons = useLessons<Snapshot>(
+    snapshot && space === 'study' ? lessonsRange(day ?? today, today) : undefined,
+    view,
+    receive,
+  );
 
   useEffect(() => {
     if (!tauri) {
@@ -170,27 +202,41 @@ function App() {
       return;
     }
     let mounted = true;
-    tauri.core
-      .invoke<Snapshot>('snapshot')
-      .then((value) => {
-        if (mounted) receive(value);
-      })
-      .catch((error) => {
-        if (mounted) setError(String(error));
-      });
-    tauri.core
-      .invoke<string | null>('preferences_warning')
-      .then((warning) => {
-        if (mounted && warning) setError(warning);
-      })
-      .catch(() => {});
+    if (opened.snapshot) resetClock();
+    else {
+      tauri.core
+        .invoke<Snapshot>('snapshot', { space })
+        .then((value) => {
+          if (mounted) receive(value);
+        })
+        .catch((error) => {
+          if (mounted) setError(String(error));
+        });
+      tauri.core
+        .invoke<string | null>('preferences_warning')
+        .then((warning) => {
+          if (mounted && warning) setError(warning);
+        })
+        .catch(() => {});
+    }
     const listener = tauri.event.listen<string>('close-error', (event) => setError(event.payload));
-    const session = tauri.event.listen<Snapshot>('session-changed', (event) => receive(event.payload));
+    const session = tauri.event.listen<Snapshot>('session-changed', (event) => {
+      if (event.payload.space === space) receive(event.payload);
+    });
+    const sessionOpened = tauri.event.listen<Space>('open-session', (event) => showSession(event.payload));
     return () => {
       mounted = false;
-      for (const entry of [listener, session]) void entry.then((remove) => remove()).catch(() => {});
+      for (const entry of [listener, session, sessionOpened]) void entry.then((remove) => remove()).catch(() => {});
     };
-  }, [tauri]);
+  }, [tauri, space, opened]);
+
+  useLayoutEffect(() => {
+    if (opened.snapshot && !opened.timer) spaceButton.current?.focus({ preventScroll: true });
+  }, [opened]);
+
+  useLayoutEffect(() => {
+    if (takeover) takeoverDialog.current?.showModal();
+  }, [takeover]);
 
   useEffect(() => {
     const timer = timerHeading.current?.closest('.timer');
@@ -284,7 +330,7 @@ function App() {
       await operation();
       return true;
     } catch (error) {
-      setError(String(error));
+      if (error !== CANCELLED) setError(String(error));
       return false;
     } finally {
       locked.current = false;
@@ -292,7 +338,47 @@ function App() {
     }
   }
 
-  const act = (action: Action) => run(async () => receive(await tauri!.core.invoke<Snapshot>('apply', { action })));
+  /** Só um cronômetro conta por vez. Se o outro espaço estiver contando, a pessoa decide. */
+  async function apply(action: Action) {
+    const send = (pauseOther: boolean) => tauri!.core.invoke<Snapshot>('apply', { action, space, pauseOther });
+    try {
+      return await send(false);
+    } catch (error) {
+      if (error !== OTHER_RUNNING) throw error;
+    }
+    const accepted = await new Promise<boolean>((resolve) => setTakeover(() => resolve));
+    setTakeover(undefined);
+    if (!accepted) throw CANCELLED;
+    return send(true);
+  }
+
+  const act = (action: Action) => run(async () => receive(await apply(action)));
+
+  const pauseOther = (other: Space) =>
+    run(async () =>
+      receive(
+        await tauri!.core.invoke<Snapshot>('apply', { action: { type: 'pause' }, space: other, pauseOther: false }),
+      ),
+    );
+
+  function openSpace(target: Space, timer = false) {
+    // Um formulário aberto pertence ao espaço em que começou.
+    if (target === space || editor || review || lessonForm) return;
+    void run(async () => {
+      const value = await tauri!.core.invoke<Snapshot>('snapshot', { space: target });
+      try {
+        localStorage.setItem('horas.space', target);
+      } catch {
+        /* A escolha vale para a janela aberta. */
+      }
+      open({ space: target, snapshot: value, view: timer ? 'plan' : view, timer });
+    });
+  }
+
+  const showSession = useEffectEvent((target: Space) => {
+    if (target === space) openTimer();
+    else openSpace(target, true);
+  });
 
   const changeLesson = (change: LessonChange) => run(() => lessons.change(change));
 
@@ -336,17 +422,26 @@ function App() {
   if (!snapshot)
     return (
       <main className="shell">
-        <h1>Horas</h1>
-        <p role={error ? 'alert' : 'status'}>{error || 'Abrindo o Horas…'}</p>
+        <WindowBar>
+          <h1 className="brand">
+            <img src={appIcon} width="22" height="22" alt="" />
+            Horas
+          </h1>
+        </WindowBar>
+        <p className="opening" role={error ? 'alert' : 'status'}>
+          {error || 'Abrindo o Horas…'}
+        </p>
       </main>
     );
 
-  const { data, interrupted } = snapshot;
+  const { data, interrupted, other } = snapshot;
+  const otherRunning = !!other && !other.interrupted;
   const reviewDays = snapshot.review_days;
 
   const selected = day ?? today;
   const active = data.active;
   const current = data.sessions.find((s) => s.id === active?.session);
+  const sessionBar = !!current && (view !== 'plan' || !timerVisible);
   const currentExercise = active?.attempt != null ? current?.attempts[active.attempt]?.exercise : undefined;
   const exerciseTitle = (id?: number) => data.exercises.find((e) => e.id === id)?.title;
   const subjectName = (id: number) => data.subjects.find((s) => s.id === id)?.name ?? '';
@@ -379,7 +474,7 @@ function App() {
     : interrupted
       ? 'Recupere a sessão interrompida para começar outra.'
       : selected !== nextDay
-        ? 'Finalize a sessão aberta para estudar nesta data.'
+        ? t('Finalize a sessão aberta para estudar nesta data.')
         : '';
   const subjects = openSubjects(data);
   const reusable = data.exercises.filter(
@@ -432,7 +527,7 @@ function App() {
   async function completeSession(next?: Start) {
     if (!current) return false;
     return run(async () => {
-      const value = await tauri!.core.invoke<Snapshot>('apply', { action: { type: 'finish' } });
+      const value = await apply({ type: 'finish' });
       receive(value);
       const session = value.data.sessions.find((item) => item.id === current.id);
       if (!session) throw new Error('Sessão finalizada indisponível.');
@@ -671,7 +766,7 @@ function App() {
     <div className="day-summary" role="group" aria-label="Resumo do dia">
       <dl className="overview">
         <div>
-          <dt>Estudado</dt>
+          <dt>{t('Estudado')}</dt>
           <dd className="figures">{studyTime ? duration(studyTime) : '0 min'}</dd>
         </div>
         <div>
@@ -706,14 +801,28 @@ function App() {
 
   return (
     <main className="shell">
-      <header className="top">
+      <WindowBar>
         <h1 className="brand">
-          <img src={appIcon} width="30" height="30" alt="" />
+          <img src={appIcon} width="22" height="22" alt="" />
           Horas
         </h1>
+        <div className="period-choice space-choice" role="group" aria-label="Espaço">
+          {(Object.keys(spaces) as Space[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              ref={key === space ? spaceButton : undefined}
+              aria-pressed={key === space}
+              disabled={busy}
+              onClick={() => openSpace(key)}
+            >
+              {spaces[key]}
+            </button>
+          ))}
+        </div>
         <nav aria-label="Navegação">
           <button aria-current={view === 'plan' ? 'page' : undefined} onClick={() => setView('plan')}>
-            Estudo
+            {t('Estudo')}
           </button>
           {showTasks && (
             <button aria-current={view === 'tasks' ? 'page' : undefined} onClick={() => setView('tasks')}>
@@ -736,7 +845,7 @@ function App() {
             Configurações
           </button>
         </nav>
-      </header>
+      </WindowBar>
       {error && !editor && !lessonForm && (
         <p role="alert" className="message error">
           {error}
@@ -770,7 +879,7 @@ function App() {
                   dateTitle
                 ) : (
                   <h2 className="period-title" id="history-title">
-                    Histórico por exercício
+                    {t('Histórico por exercício')}
                   </h2>
                 )}
                 <div className="period-choice" role="group" aria-label="Consulta do histórico">
@@ -786,7 +895,7 @@ function App() {
                     aria-pressed={historyMode === 'exercises'}
                     onClick={() => setHistoryMode('exercises')}
                   >
-                    Por exercício
+                    {t('Por exercício')}
                   </button>
                 </div>
               </header>
@@ -799,7 +908,7 @@ function App() {
                   {goals.length > 0 && (
                     <details className="surface history-goals">
                       <summary>
-                        Metas por matéria
+                        {t('Metas por matéria')}
                         {(selected <= today || subjectGoalsMet > 0) && (
                           <small>
                             {subjectGoalsMet} de {goals.length} cumpridas
@@ -934,7 +1043,7 @@ function App() {
                   <section className="desk-list" aria-labelledby="desk-exercises">
                     <div className="between surface-head">
                       <h3 id="desk-exercises" ref={exerciseHeading} tabIndex={-1}>
-                        Exercícios
+                        {t('Exercícios')}
                       </h3>
                       {subjects.length > 0 && (
                         <div className="inline">
@@ -952,7 +1061,7 @@ function App() {
                             className="text-action add-action"
                             onClick={() => openEditor({ kind: 'exercise', day: selected })}
                           >
-                            Novo exercício
+                            {t('Novo exercício')}
                           </button>
                         </div>
                       )}
@@ -960,8 +1069,8 @@ function App() {
                     {!dayExercises.length && (
                       <p className="muted">
                         {subjects.length
-                          ? 'Nenhum exercício planejado.'
-                          : 'Adicione uma matéria para criar exercícios.'}
+                          ? t('Nenhum exercício planejado.')
+                          : t('Adicione uma matéria para criar exercícios.')}
                       </p>
                     )}
                     <PlannedItems
@@ -988,13 +1097,10 @@ function App() {
                               <span>
                                 <span className="item-title">{exercise.title}</span>
                                 <small>
-                                  <SubjectTag data={data} id={exercise.subject}>
-                                    {subjectName(exercise.subject)}
-                                  </SubjectTag>
+                                  {subjectName(exercise.subject)}
                                   {time > 0 && (
                                     <>
-                                      {' '}
-                                      · <span className="figures">{duration(time)}</span>
+                                      , <span className="figures">{duration(time)}</span>
                                     </>
                                   )}
                                 </small>
@@ -1009,7 +1115,7 @@ function App() {
                                   type="button"
                                   className="subject-start"
                                   disabled={!!current && (interrupted || (!sameSubject && !!switchBlock))}
-                                  aria-label={`${startLabel} exercício ${exercise.title}`}
+                                  aria-label={`${startLabel} ${t('exercício')} ${exercise.title}`}
                                   aria-describedby={switchBlock && !sameSubject ? 'switch-block' : undefined}
                                   onClick={(event) =>
                                     void requestExercise(
@@ -1077,7 +1183,7 @@ function App() {
               setHighlightShiftedStudy={setHighlightShiftedStudy}
               debug={debug}
               setDebug={setDebug}
-              running={running}
+              running={running || otherRunning}
               timerState={timerState}
               sessions={data.sessions.length}
               subjects={data.subjects.length}
@@ -1087,11 +1193,15 @@ function App() {
               }
               restore={() =>
                 void run(async () => {
-                  const value = await tauri!.core.invoke<Snapshot | null>('restore');
+                  const value = await tauri!.core.invoke<[Snapshot, boolean] | null>('restore');
                   if (value) {
-                    receive(value);
+                    receive(value[0]);
                     void lessons.reload();
-                    setNotice('Backup restaurado.');
+                    setNotice(
+                      value[1]
+                        ? 'Backup restaurado.'
+                        : 'Backup restaurado em Estudo. O arquivo não tem dados do Trabalho, que continua como estava.',
+                    );
                   }
                 })
               }
@@ -1099,13 +1209,17 @@ function App() {
           )}
         </div>
       </fieldset>
-      {current && (view !== 'plan' || !timerVisible) && (
+      {other && (otherRunning || !sessionBar) && (
+        <OtherSessionBar
+          other={other}
+          disabled={busy}
+          toggle={() => void pauseOther(other.space)}
+          open={() => openSpace(other.space, true)}
+        />
+      )}
+      {current && sessionBar && !otherRunning && (
         <SessionBar
-          subject={
-            <SubjectTag data={data} id={current.subject}>
-              {subjectName(current.subject)}
-            </SubjectTag>
-          }
+          subject={subjectName(current.subject)}
           exercise={exerciseTitle(currentExercise)}
           elapsed={sessionTime(current, active, live)}
           running={running}
@@ -1186,32 +1300,32 @@ function App() {
                   ? `Meta de ${editor.subject.name}`
                   : 'Meta geral do dia'
                 : {
-                    subject: 'Nova matéria',
-                    rename_subject: 'Renomear matéria',
-                    archive_subject: 'Arquivar matéria?',
-                    exercise: 'Novo exercício',
-                    reuse: 'Reaproveitar exercício',
+                    subject: t('Nova matéria'),
+                    rename_subject: t('Renomear matéria'),
+                    archive_subject: t('Arquivar matéria?'),
+                    exercise: t('Novo exercício'),
+                    reuse: t('Reaproveitar exercício'),
                     skip_routine: 'Retirar deste dia?',
                     end_routine: 'Encerrar repetição?',
                     category: 'Nova categoria',
                     rename_category: 'Renomear categoria',
                     delete_category: 'Excluir categoria?',
                     task: 'Novo afazer',
-                    delete_exercise: 'Excluir exercício?',
+                    delete_exercise: t('Excluir exercício?'),
                     delete_task: 'Excluir afazer?',
-                    rename_exercise: 'Editar exercício',
+                    rename_exercise: t('Editar exercício'),
                     rename_task: 'Editar afazer',
                     edit_routine: 'Editar repetição',
-                    move_exercise: 'Mover exercício',
+                    move_exercise: t('Mover exercício'),
                     move_task: 'Mover afazer',
                     confirm_study_day:
-                      editor.kind === 'confirm_study_day' ? `${studyDayAction(editor.day, today)} estudo?` : '',
-                    start: 'Quanto tempo você já estudou?',
+                      editor.kind === 'confirm_study_day' ? `${studyDayAction(editor.day, today)} ${t('estudo')}?` : '',
+                    start: t('Quanto tempo você já estudou?'),
                     switch_subject:
                       editor.kind === 'switch_subject' && editor.next
                         ? `Trocar para ${subjectName(editor.next.subject)}?`
-                        : 'Trocar matéria',
-                    finish_note: 'O que você estudou?',
+                        : t('Trocar matéria'),
+                    finish_note: t('O que você estudou?'),
                     session_note: 'Anotação da sessão',
                     delete_session: 'Excluir sessão?',
                     manual: 'Registrar sessão',
@@ -1240,8 +1354,8 @@ function App() {
             >
               {editor.kind === 'confirm_study_day' ? (
                 <p id="study-day-explanation">
-                  O estudo de <strong>{subjectName(editor.subject)}</strong> começa agora. O tempo vai contar para{' '}
-                  <time dateTime={editor.day}>{dayLabel(editor.day)}</time> e para as metas desse dia.
+                  {t('O estudo de')} <strong>{subjectName(editor.subject)}</strong> começa agora. O tempo vai contar
+                  para <time dateTime={editor.day}>{dayLabel(editor.day)}</time> e para as metas desse dia.
                 </p>
               ) : editor.kind === 'switch_subject' ? (
                 <>
@@ -1262,13 +1376,13 @@ function App() {
               ) : editor.kind === 'finish_note' || editor.kind === 'session_note' ? (
                 <>
                   <p className="muted">
-                    {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)} ·{' '}
+                    {subjectName(editor.session.subject)}, {dayLabel(editor.session.day)},{' '}
                     {duration(sessionTime(editor.session))}
                   </p>
                   {editor.kind === 'finish_note' && editor.next && (
                     <p>
-                      Próxima matéria: <strong>{subjectName(editor.next.subject)}</strong>
-                      {editor.next.exercise !== undefined && ` · ${exerciseTitle(editor.next.exercise)}`}
+                      {t('Próxima matéria:')} <strong>{subjectName(editor.next.subject)}</strong>
+                      {editor.next.exercise !== undefined && `, ${exerciseTitle(editor.next.exercise)}`}
                     </p>
                   )}
                   <label>
@@ -1287,7 +1401,7 @@ function App() {
               ) : editor.kind === 'delete_session' ? (
                 <>
                   <p>
-                    {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)} ·{' '}
+                    {subjectName(editor.session.subject)}, {dayLabel(editor.session.day)},{' '}
                     {duration(sessionTime(editor.session))}
                   </p>
                   <p>O tempo da sessão e de suas tentativas será excluído.</p>
@@ -1303,12 +1417,13 @@ function App() {
               ) : editor.kind === 'archive_subject' ? (
                 <>
                   <p>
-                    <strong>{editor.subject.name}</strong> sai da lista. O tempo estudado continua no Histórico e no
-                    Acompanhamento.
+                    <strong>{editor.subject.name}</strong> sai da lista. {t('O tempo estudado')} continua no Histórico e
+                    no Acompanhamento.
                   </p>
                   <p>
-                    As metas da matéria terminam hoje e os exercícios pendentes saem do plano. Ao reativar, defina tudo
-                    de novo.
+                    {t(
+                      'As metas da matéria terminam hoje e os exercícios pendentes saem do plano. Ao reativar, defina tudo de novo.',
+                    )}
                   </p>
                   {data.teachers?.some((link) => link.subject === editor.subject.id) && (
                     <p>As próximas aulas deixam de somar no estudo.</p>
@@ -1374,7 +1489,7 @@ function App() {
               ) : editor.kind === 'correction' ? (
                 <>
                   <p className="muted">
-                    {subjectName(editor.session.subject)} · {dayLabel(editor.session.day)}
+                    {subjectName(editor.session.subject)}, {dayLabel(editor.session.day)}
                   </p>
                   <div className="inline">
                     <label>
@@ -1428,14 +1543,14 @@ function App() {
                 <TaskFields categories={data.categories ?? []} day={editor.day} initial={editor.fromReview} />
               ) : editor.kind === 'reuse' ? (
                 <label>
-                  Exercício
+                  {t('Exercício')}
                   <select name="id" required defaultValue="">
                     <option value="" disabled>
-                      Selecionar exercício
+                      {t('Selecionar exercício')}
                     </option>
                     {reusable.map((e) => (
                       <option value={e.id} key={e.id}>
-                        {subjectName(e.subject)} · {e.title}
+                        {subjectName(e.subject)}: {e.title}
                       </option>
                     ))}
                   </select>
@@ -1512,13 +1627,54 @@ function App() {
           </Form>
         )}
       </dialog>
+      {takeover && other && (
+        <dialog
+          ref={takeoverDialog}
+          className="desk-editor"
+          aria-labelledby="takeover-title"
+          aria-describedby="takeover-explanation"
+          onCancel={(event) => {
+            event.preventDefault();
+            takeover(false);
+          }}
+        >
+          <div className="editor-form">
+            <h2 id="takeover-title">Pausar {spaces[other.space]}?</h2>
+            <fieldset>
+              <p id="takeover-explanation">
+                A sessão de <strong>{other.subject}</strong> está em andamento em {spaces[other.space]}. O Horas conta
+                um cronômetro por vez.
+              </p>
+              <div className="inline editor-actions">
+                <button type="button" onClick={() => takeover(false)}>
+                  Cancelar
+                </button>
+                <button type="button" className="primary" onClick={() => takeover(true)}>
+                  Pausar e continuar
+                </button>
+              </div>
+            </fieldset>{' '}
+          </div>
+        </dialog>
+      )}
     </main>
+  );
+}
+
+function Spaces() {
+  const [opened, setOpened] = useState<Opened>(() => ({
+    space: readPreference('horas.space') === 'work' ? 'work' : 'study',
+  }));
+  return (
+    <SpaceContext value={opened.space}>
+      <App key={opened.space} opened={opened} open={setOpened} />
+    </SpaceContext>
   );
 }
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Spaces />
     <AlarmDialog />
   </StrictMode>,
 );

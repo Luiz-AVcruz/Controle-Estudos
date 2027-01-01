@@ -74,7 +74,7 @@ export function lessonStatus(data: Data, lesson: Lesson, today: Day) {
   if (lesson.state === 'missed') return 'Não aconteceu';
   if (lesson.state === 'planned') return lesson.day < today ? 'Sem confirmação' : 'Prevista';
   const session = lessonSession(data, lesson);
-  return session ? `Realizada · ${duration(sessionTime(session))}` : 'Realizada · fora do tempo de estudo';
+  return session ? `Realizada, ${duration(sessionTime(session))}` : 'Realizada, fora do tempo de estudo';
 }
 
 /** Sessões que podem conter o tempo da aula, para não somar duas vezes. */

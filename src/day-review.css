@@ -55,7 +55,6 @@
 }
 
 .review-context {
-  border-left: 2px solid var(--timer-rule);
   padding: 0.75rem 0.85rem;
   background: var(--timer-paper);
   overflow-wrap: anywhere;

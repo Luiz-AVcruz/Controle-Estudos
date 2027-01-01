@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
   categoryOrder,
   STUDY_GROUP,
@@ -14,7 +14,7 @@ import {
   duration,
 } from './study';
 import type { Category, Day, Data, GoalTask, DailyTask, TaskStep, TaskTiming } from './study';
-import { SubjectTag } from './subject-tag';
+import { SpaceContext, speech } from './space';
 import { Grip } from './task-order';
 import { ItemActions } from './planned-items';
 import type { TaskEditor, TaskToggle, OrganizationAction } from './task-form';
@@ -25,7 +25,7 @@ const days = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domi
 function repeatLabel(weekdays: number[]) {
   if (weekdays.length === 7) return 'Todos os dias';
   if (weekdays.length === 5 && weekdays.every((day) => day <= 5)) return 'De segunda a sexta';
-  return weekdays.map((n) => days[n - 1].slice(0, 3)).join(' · ');
+  return weekdays.map((n) => days[n - 1].slice(0, 3)).join(', ');
 }
 
 export function taskCompletion(task: DailyTask, day: Day) {
@@ -95,6 +95,9 @@ export function TaskList({
   openEditor: (editor: TaskEditor) => void;
   act: (action: TaskToggle | OrganizationAction) => Promise<boolean>;
 }) {
+  const space = useContext(SpaceContext);
+  // As categorias de cada espaço têm numeração própria.
+  const foldedKey = space === 'work' ? 'horas.folded-work' : 'horas.folded';
   const taskFocus = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (!busy && taskFocus.current) {
@@ -174,7 +177,7 @@ export function TaskList({
           <details className="task-steps" open={!task.done}>
             <summary>
               <span>
-                <span className="sr-only">{task.title}, </span>Etapas · {task.done ? steps.length : checked.length} de{' '}
+                <span className="sr-only">{task.title}, </span>Etapas: {task.done ? steps.length : checked.length} de{' '}
                 {steps.length}
               </span>
             </summary>
@@ -221,15 +224,7 @@ export function TaskList({
         <label className="check">
           <GoalCheckbox goal={goal} day={selected} act={act} />
           <span className="goal-task-copy">
-            <span className="item-title">
-              {subject === null ? (
-                title
-              ) : (
-                <SubjectTag data={data} id={subject}>
-                  {title}
-                </SubjectTag>
-              )}
-            </span>
+            <span className="item-title">{title}</span>
             {done && <small className="muted">{timed ? 'Cumprida por tempo' : 'Cumprida manualmente'}</small>}
           </span>
           <span className="goal-task-time figures">
@@ -247,7 +242,7 @@ export function TaskList({
     const items = study ? [] : pending.filter((item) => (item.category ?? null) === group);
     const ids = items.map((t) => t.id);
     const label = study
-      ? 'Metas de estudo'
+      ? speech[space]('Metas de estudo')
       : (category?.name ?? (categories.length ? 'Sem categoria' : 'Outros afazeres'));
     const key = study ? 'horas.study-goals' : 'horas.category.' + (group ?? 'none');
     const expanded = !folded.has(key);
@@ -289,7 +284,7 @@ export function TaskList({
 
   const [folded, setFolded] = useState<Set<string>>(() => {
     try {
-      return new Set(JSON.parse(localStorage.getItem('horas.folded') ?? '[]'));
+      return new Set(JSON.parse(localStorage.getItem(foldedKey) ?? '[]'));
     } catch {
       return new Set();
     }
@@ -299,7 +294,7 @@ export function TaskList({
     if (!next.delete(key)) next.add(key);
     setFolded(next);
     try {
-      localStorage.setItem('horas.folded', JSON.stringify([...next]));
+      localStorage.setItem(foldedKey, JSON.stringify([...next]));
     } catch {
       /* Disponível nesta janela. */
     }

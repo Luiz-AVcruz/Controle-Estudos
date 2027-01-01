@@ -1,22 +1,22 @@
 :root {
-  --hue-1: #3d7a5b;
-  --hue-2: #b4573a;
-  --hue-3: #3d6fa1;
-  --hue-4: #9c7415;
-  --hue-5: #895086;
-  --hue-6: #22808a;
-  --hue-7: #b14a6b;
-  --hue-8: #69743c;
+  --hue-1: #2f6e4d;
+  --hue-2: #b4502f;
+  --hue-3: #2f5f98;
+  --hue-4: #a97d12;
+  --hue-5: #7a4886;
+  --hue-6: #2a8890;
+  --hue-7: #bf5475;
+  --hue-8: #5e6a2c;
 }
 [data-theme^='dark'] {
-  --hue-1: #8cc7a4;
-  --hue-2: #e79c7e;
-  --hue-3: #8fb9e2;
-  --hue-4: #dfba5e;
-  --hue-5: #d0a2cd;
-  --hue-6: #78c5ca;
-  --hue-7: #ea9db4;
-  --hue-8: #bcc38b;
+  --hue-1: #7fbf99;
+  --hue-2: #e58e6a;
+  --hue-3: #8ab2e6;
+  --hue-4: #e6c566;
+  --hue-5: #c095c8;
+  --hue-6: #68b9c1;
+  --hue-7: #f0a6bb;
+  --hue-8: #aab56c;
 }
 [data-hue='1'] {
   --subject: var(--hue-1);
@@ -57,7 +57,7 @@
   width: var(--dot);
   height: var(--dot);
   margin-inline-end: var(--dot-gap);
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--subject);
   vertical-align: 0.06em;
   forced-color-adjust: none;
@@ -65,8 +65,4 @@
 small .subject-tag {
   --dot: 7px;
   --dot-gap: 0.45em;
-}
-.timer-header .subject-tag {
-  --dot: 12px;
-  --dot-gap: 0.42em;
 }

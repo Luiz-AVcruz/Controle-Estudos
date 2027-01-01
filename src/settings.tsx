@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { FinanceSettings } from './finance';
 import { Preferences, usePreferences } from './preferences';
+import { SpaceContext, speech } from './space';
 import { duration } from './study';
 import './preferences.css';
 
@@ -17,9 +18,9 @@ type Section = keyof typeof sections;
 
 const themes = {
   light: 'Claro',
-  'light-paper': 'Claro · Papel',
+  'light-paper': 'Papel',
   dark: 'Escuro',
-  'dark-moss': 'Escuro · Musgo',
+  'dark-moss': 'Musgo',
   system: 'Seguir o sistema',
 };
 
@@ -77,6 +78,10 @@ export function Settings({
 }) {
   const [section, setSection] = useState<Section>('general');
   const preferences = usePreferences();
+  const space = useContext(SpaceContext);
+  const t = speech[space];
+  // A única integração é com o Finanças, que atende só o estudo.
+  const visible = (Object.keys(sections) as Section[]).filter((key) => space === 'study' || key !== 'integrations');
   const goalDays = dailyGoalWeek.filter((minutes) => minutes > 0).length;
   const generalGoal = !goalDays
     ? 'Sem meta geral definida'
@@ -93,7 +98,7 @@ export function Settings({
       </header>
       <div className="settings-sections">
         <div className="settings-menu" role="group" aria-label="Seções das configurações">
-          {(Object.keys(sections) as Section[]).map((key) => {
+          {visible.map((key) => {
             const pending = (key === 'reminders' || key === 'alarm' || key === 'startup') && preferences.changed(key);
             return (
               <button key={key} type="button" aria-pressed={section === key} onClick={() => setSection(key)}>
@@ -116,7 +121,7 @@ export function Settings({
                   <span>
                     <strong>Mostrar aba Afazeres</strong>
                     <span className="muted" style={{ display: 'block' }}>
-                      Ao ocultar, a lista do dia aparece em Estudo.
+                      {t('Ao ocultar, a lista do dia aparece em Estudo.')}
                     </span>
                   </span>
                   <input
@@ -140,7 +145,7 @@ export function Settings({
                 </div>
               </section>
               <section aria-labelledby="study-preferences-title">
-                <h3 id="study-preferences-title">Estudo</h3>
+                <h3 id="study-preferences-title">{t('Estudo')}</h3>
                 <div className="setting-row">
                   <div>
                     <strong>Meta geral padrão</strong>
@@ -174,9 +179,10 @@ export function Settings({
                 <h3 id="data-title">Dados e backup</h3>
                 <div className="setting-row">
                   <div>
-                    <strong>Backup do estudo</strong>
+                    <strong>Backup dos dois espaços</strong>
                     <p className="muted">
-                      Inclui sessões, revisões e áudios. Arquivos salvos em <code>~/Misc/Backups/Horas/</code>.
+                      Inclui sessões, revisões e áudios de Estudo e Trabalho. Arquivos salvos em{' '}
+                      <code>~/Misc/Backups/Horas/</code>.
                     </p>
                   </div>
                   <button type="button" onClick={backup}>
@@ -212,7 +218,7 @@ export function Settings({
                         <dd>{timerState}</dd>
                       </div>
                       <div>
-                        <dt>Matérias</dt>
+                        <dt>{t('Matérias')}</dt>
                         <dd>{subjects}</dd>
                       </div>
                       <div>
@@ -220,7 +226,7 @@ export function Settings({
                         <dd>{sessions}</dd>
                       </div>
                       <div>
-                        <dt>Exercícios</dt>
+                        <dt>{t('Exercícios')}</dt>
                         <dd>{exercises}</dd>
                       </div>
                     </dl>

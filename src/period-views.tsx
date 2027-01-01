@@ -3,7 +3,7 @@ import { useAppointments, appointmentLabel, appointmentStatus, type Appointment 
 import { GoalCheckbox, taskCompletion } from './tasks';
 import type { TaskToggle } from './task-form';
 import { readPreference } from './settings';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent } from 'react';
 import {
   MAX_DAY,
@@ -42,6 +42,7 @@ import {
   subjectShares,
   subjectTimeByDay,
 } from './study';
+import { SpaceContext, speech, useSay, type Say } from './space';
 import { SubjectShares, SubjectTag } from './subject-tag';
 import type { Data, Day, GoalPace, GoalTask, Period } from './study';
 import './periods.css';
@@ -135,6 +136,8 @@ export function Calendar({
   reviewDays: readonly Day[];
   openReview: (day: Day, opener: HTMLButtonElement) => void;
 }) {
+  const space = useContext(SpaceContext);
+  const t = speech[space];
   const [studies, setStudies] = useState(() => readPreference('horas.calendar-studies') !== 'false');
   const [finance, setFinance] = useState(() => readPreference('horas.calendar-finance') !== 'false');
   const [tasks, setTasks] = useState(() => readPreference('horas.calendar-tasks') === 'true');
@@ -155,7 +158,11 @@ export function Calendar({
   const moveFocus = useRef(false);
   const weeks = calendarWeeks(month);
   const range = { start: weeks[0][0], end: shift(weeks[weeks.length - 1][6], 1) };
-  const { available, items, warning } = useAppointments(range.start, range.end, finance);
+  // As datas do Finanças pertencem ao estudo.
+  const appointments = useAppointments(range.start, range.end, finance && space === 'study');
+  const available = appointments.available && space === 'study';
+  const { items } = appointments;
+  const warning = space === 'study' ? appointments.warning : '';
   const showFinance = available && finance;
   const hasKey = studies || tasks || (showFinance && !warning);
   const activity = studies ? calendarActivity(data, range, live) : null;
@@ -239,17 +246,17 @@ export function Calendar({
           {monthLabel(month)}
         </h2>
         <div className="calendar-filters" role="group" aria-label="Mostrar no calendário">
-          <label className="timer-switch">
-            <input type="checkbox" role="switch" checked={studies} onChange={(e) => setStudies(e.target.checked)} />
-            Estudos
+          <label className="calendar-filter">
+            <input type="checkbox" checked={studies} onChange={(e) => setStudies(e.target.checked)} />
+            {t('Estudos')}
           </label>
-          <label className="timer-switch">
-            <input type="checkbox" role="switch" checked={tasks} onChange={(e) => setTasks(e.target.checked)} />
+          <label className="calendar-filter">
+            <input type="checkbox" checked={tasks} onChange={(e) => setTasks(e.target.checked)} />
             Afazeres
           </label>
           {available && (
-            <label className="timer-switch">
-              <input type="checkbox" role="switch" checked={finance} onChange={(e) => setFinance(e.target.checked)} />
+            <label className="calendar-filter">
+              <input type="checkbox" checked={finance} onChange={(e) => setFinance(e.target.checked)} />
               Serviços
             </label>
           )}
@@ -259,7 +266,7 @@ export function Calendar({
       <section className="period-view" aria-labelledby="calendar-title">
         {warning && (
           <p role="alert" className="preference-error">
-            Finanças · {warning}
+            Finanças: {warning}
           </p>
         )}
         <table
@@ -304,9 +311,9 @@ export function Calendar({
                   const unavailable = day < MIN_DAY || day > MAX_DAY;
                   const description = [
                     `${fullWeekdays[column]}, ${dayLabel(day)}`,
-                    seconds > 0 ? `Tempo estudado ${duration(seconds)}` : '',
+                    seconds > 0 ? `${t('Tempo estudado')} ${duration(seconds)}` : '',
                     goalsLabel,
-                    planned ? 'Estudo planejado' : '',
+                    planned ? t('Estudo planejado') : '',
                     counts?.total ? counts.done + ' de ' + counts.total + ' afazeres concluídos' : '',
                     hasReview ? 'Revisão do dia salva' : '',
                     ...appointments.map((item) => appointmentLabel(item) + ', ' + appointmentStatus(item)),
@@ -390,7 +397,7 @@ export function Calendar({
             {studies && (
               <>
                 <span>
-                  <span className="plan-mark" aria-hidden="true" /> Estudo planejado
+                  <span className="plan-mark" aria-hidden="true" /> {t('Estudo planejado')}
                 </span>
                 {reviewDays.length > 0 && (
                   <span>
@@ -414,7 +421,7 @@ export function Calendar({
                 </span>
               </>
             )}
-            {tasks && <span>Afazeres · concluídos / total</span>}
+            {tasks && <span>Afazeres: concluídos / total</span>}
             {showFinance && !warning && (
               <>
                 <span>
@@ -504,6 +511,7 @@ function CalendarPreview({
   hasReview: boolean;
   openReview: (opener: HTMLButtonElement) => void;
 }) {
+  const t = useSay();
   const { goals, goalTasks, exercises, tasks, studyTime, dailyTarget, timeBySubject, sessions } = dayStudy(
     data,
     day,
@@ -531,7 +539,7 @@ function CalendarPreview({
               ? 'Abrir em Afazeres'
               : primary === 'history'
                 ? 'Abrir no Histórico'
-                : 'Abrir em Estudo'}
+                : t('Abrir em Estudo')}
           </button>
           {studies && showTasks && tasksTab && (
             <button type="button" onClick={() => open('tasks')}>
@@ -576,7 +584,7 @@ function CalendarPreview({
         <>
           <dl className="preview-totals">
             <div>
-              <dt>Estudado</dt>
+              <dt>{t('Estudado')}</dt>
               <dd className="figures">{duration(studyTime)}</dd>
             </div>
             <div>
@@ -587,7 +595,7 @@ function CalendarPreview({
                     Meta do dia
                   </label>
                 ) : (
-                  <>{onlySubjectGoals ? 'Metas por matéria' : 'Meta do dia'}</>
+                  <>{onlySubjectGoals ? t('Metas por matéria') : 'Meta do dia'}</>
                 )}
               </dt>
               <dd className={goalTasks.length ? 'figures' : 'muted'}>
@@ -605,11 +613,11 @@ function CalendarPreview({
             </div>
           </dl>
           {highlightShiftedStudy && sessions.some((session) => session.studied_on) && (
-            <p className="preview-study-note muted">Inclui estudo feito em outra data.</p>
+            <p className="preview-study-note muted">{t('Inclui estudo feito em outra data.')}</p>
           )}
 
           {subjects.length > 0 && (
-            <ul className="preview-items" role="list" aria-label="Matérias do dia">
+            <ul className="preview-items" role="list" aria-label={t('Matérias do dia')}>
               {subjects.map((subject) => {
                 const goal = goalTasks.find((entry) => entry.subject === subject.id);
                 const target = goal?.target ?? 0;
@@ -629,7 +637,7 @@ function CalendarPreview({
                       )}
                       {target > 0 && (
                         <small>
-                          Meta de {duration(target)} ·{' '}
+                          Meta de {duration(target)}.{' '}
                           {dailyGoalLabel(target, studied, day, today, goalMarked(data, day, subject.id))}
                         </small>
                       )}
@@ -641,7 +649,7 @@ function CalendarPreview({
             </ul>
           )}
           {exercises.length > 0 && (
-            <ul className="preview-items preview-checklist" role="list" aria-label="Exercícios">
+            <ul className="preview-items preview-checklist" role="list" aria-label={t('Exercícios')}>
               {exercises.map((exercise) => (
                 <li key={exercise.id}>
                   <label className="check">
@@ -653,9 +661,7 @@ function CalendarPreview({
                     <span>
                       <span className="item-title">{exercise.title}</span>
                       <small>
-                        <SubjectTag data={data} id={exercise.subject}>
-                          {data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? 'Exercício'}
-                        </SubjectTag>
+                        {data.subjects.find((subject) => subject.id === exercise.subject)?.name ?? t('Exercício')}
                       </small>
                     </span>
                   </label>
@@ -669,7 +675,7 @@ function CalendarPreview({
         <>
           <p className="preview-task-total">
             {allTasks.length
-              ? `Afazeres concluídos · ${allTasks.filter((t) => t.done).length} de ${allTasks.length}`
+              ? `Afazeres concluídos: ${allTasks.filter((t) => t.done).length} de ${allTasks.length}`
               : 'Nenhum afazer para este dia.'}
           </p>
           {studies && goalTasks.length > 0 && <small className="muted">Inclui as metas acima.</small>}
@@ -682,7 +688,7 @@ function CalendarPreview({
                       <GoalCheckbox goal={goal} day={day} act={act} />
                       <span>
                         <span className="item-title">{goal.title}</span>
-                        <small>{goal.studied >= goal.target ? 'Cumprida por tempo' : 'Meta de estudo'}</small>
+                        <small>{goal.studied >= goal.target ? 'Cumprida por tempo' : t('Meta de estudo')}</small>
                       </span>
                     </label>
                   </li>
@@ -728,6 +734,7 @@ function StudyChart({
   period: Period;
   timeByDay: Map<Day, number>;
 }) {
+  const t = useSay();
   const days = [...timeByDay];
   const times = subjectTimeByDay(data, range, live, subject);
   const bars = periodBuckets(range, period).map((bucket, i) => {
@@ -750,7 +757,7 @@ function StudyChart({
   return (
     <figure className="study-chart" aria-labelledby="chart-title">
       <figcaption>
-        <h3 id="chart-title">{period === 'week' ? 'Estudo por dia' : 'Estudo por semana'}</h3>
+        <h3 id="chart-title">{t(period === 'week' ? 'Estudo por dia' : 'Estudo por semana')}</h3>
       </figcaption>
       {maximum ? (
         <div className="chart-frame">
@@ -768,7 +775,7 @@ function StudyChart({
                 return `${name}, ${duration(seconds)}`;
               });
               const detail = parts.length > 1 ? ` ${parts.join('; ')}.` : '';
-              const exact = `${dates}. ${duration(bar.seconds)} estudados.${detail}`;
+              const exact = `${dates}. ${duration(bar.seconds)} ${t('estudados')}.${detail}`;
               return (
                 <li key={bar.start} title={exact}>
                   <span className="chart-track" aria-hidden="true">
@@ -792,7 +799,7 @@ function StudyChart({
           </ol>
         </div>
       ) : (
-        <p className="muted">Nenhum estudo registrado no período.</p>
+        <p className="muted">{t('Nenhum estudo registrado no período.')}</p>
       )}
     </figure>
   );
@@ -807,6 +814,7 @@ function comparisonLabel(
   today: Day,
   studied: number,
   live: number,
+  t: Say,
   subject?: number,
 ) {
   const previous = previousRange(range, period, today);
@@ -814,16 +822,16 @@ function comparisonLabel(
   const before = studyReport(data, previous, live, subject).studied;
   const [name, article] = period === 'week' ? ['semana', 'na'] : ['mês', 'no'];
   const reference = `${article} ${name} anterior${range.end > today ? ' até este dia' : ''}`;
-  if (!before) return `Sem estudo ${reference}`;
+  if (!before) return `${t('Sem estudo')} ${reference}`;
   const difference = studied - before;
   if (Math.abs(difference) < 60) return `Igual ao tempo ${reference}`;
   return `${totalDuration(Math.abs(difference))} a ${difference > 0 ? 'mais' : 'menos'} que ${reference}`;
 }
 
-function exerciseCount({ attempted, completed }: { attempted: number; completed: number }) {
+function exerciseCount({ attempted, completed }: { attempted: number; completed: number }, t: Say) {
   const parts = [
-    attempted && `${attempted} ${attempted === 1 ? 'tentado' : 'tentados'}`,
-    completed && `${completed} ${completed === 1 ? 'concluído' : 'concluídos'}`,
+    attempted && `${attempted} ${t(attempted === 1 ? 'tentado' : 'tentados')}`,
+    completed && `${completed} ${t(completed === 1 ? 'concluído' : 'concluídos')}`,
   ].filter(Boolean);
   return parts.length ? parts.join(', ') : '—';
 }
@@ -845,12 +853,13 @@ function GoalTotal({ title, pace, range, today }: { title: string; pace?: GoalPa
 }
 
 function SubjectGoalsTotal({ paces, range, today }: { paces: GoalPace[]; range: Range; today: Day }) {
+  const t = useSay();
   const states = paces.map((pace) => goalPaceStatus(pace, range, today));
   const good = states.filter((state) => ['met', 'on_track', 'today'].includes(state)).length;
   const started = states.filter((state) => state !== 'planned').length;
   return (
     <div>
-      <dt>Metas por matéria</dt>
+      <dt>{t('Metas por matéria')}</dt>
       <dd>
         {started
           ? `${good} de ${started} ${range.end <= today ? 'cumpridas' : 'em dia'}`
@@ -882,6 +891,8 @@ export function Tracking({
   openHistory: (day: Day) => void;
   receive: (value: never) => void;
 }) {
+  const space = useContext(SpaceContext);
+  const t = speech[space];
   const [period, setPeriod] = useState<Period>('week');
   const [anchor, setAnchor] = useState(selected);
   const [subjectId, setSubjectId] = useState<number>();
@@ -892,7 +903,7 @@ export function Tracking({
   const report = studyReport(data, range, live, subjectId);
   const paces = goalPace(data, range, today, live);
   const pace = paces.get(subjectId ?? null);
-  const comparison = comparisonLabel(data, range, period, today, report.studied, live, subjectId);
+  const comparison = comparisonLabel(data, range, period, today, report.studied, live, t, subjectId);
   const shown = report.subjects.filter((row) => row.studied || row.planned || row.completed);
   const idle = report.subjects.filter((row) => !shown.includes(row) && !row.archived);
   const subject = data.subjects.find((s) => s.id === subjectId);
@@ -935,28 +946,27 @@ export function Tracking({
         <>
           <div className="between report-heading">
             <h3 ref={detailHeading} tabIndex={-1}>
-              <SubjectTag data={data} id={subject.id}>
-                {subject.name}
-              </SubjectTag>
+              {subject.name}
             </h3>
             <button type="button" className="text-action" onClick={() => showSubject()}>
-              <span aria-hidden="true">‹ </span>Comparar matérias
+              <span aria-hidden="true">‹ </span>
+              {t('Comparar matérias')}
             </button>
           </div>
           <dl className="report-totals">
             <div className="report-time">
-              <dt>Tempo estudado</dt>
+              <dt>{t('Tempo estudado')}</dt>
               <dd>{totalDuration(report.studied)}</dd>
               {comparison && <dd className="report-note">{comparison}</dd>}
             </div>
             <GoalTotal title="Meta" pace={pace} range={range} today={goalDay(subject.archived)} />
             <div>
-              <dt>Dias de estudo</dt>
+              <dt>{t('Dias de estudo')}</dt>
               <dd>{report.daysStudied}</dd>
             </div>
             <div>
-              <dt>Exercícios</dt>
-              <dd>{exerciseCount(report)}</dd>
+              <dt>{t('Exercícios')}</dt>
+              <dd>{exerciseCount(report, t)}</dd>
             </div>
           </dl>
           <StudyChart
@@ -967,23 +977,25 @@ export function Tracking({
             period={period}
             timeByDay={report.timeByDay}
           />
-          <LessonsReport data={data} range={range} today={today} subject={subject.id} receive={receive} />
+          {space === 'study' && (
+            <LessonsReport data={data} range={range} today={today} subject={subject.id} receive={receive} />
+          )}
           <section className="subject-report" aria-labelledby="exercise-totals-title">
-            <h3 id="exercise-totals-title">Tempo por exercício</h3>
+            <h3 id="exercise-totals-title">{t('Tempo por exercício')}</h3>
             {detail.exercises.length ? (
               <ul className="report-lines">
                 {detail.exercises.map((e) => (
                   <li className="between" key={e.id}>
                     <span>
                       {e.title}
-                      {e.completed && <small>Concluído no período</small>}
+                      {e.completed && <small>{t('Concluído no período')}</small>}
                     </span>
                     <strong className="figures">{totalDuration(e.seconds)}</strong>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="muted">Nenhum exercício com tempo ou conclusão no período.</p>
+              <p className="muted">{t('Nenhum exercício com tempo ou conclusão no período.')}</p>
             )}
           </section>
           <section className="subject-report" aria-labelledby="report-sessions-title">
@@ -1018,7 +1030,7 @@ export function Tracking({
                     </summary>
                     <ul className="report-lines session-breakdown">
                       <li className="between">
-                        <span>Sem exercício</span>
+                        <span>{t('Sem exercício')}</span>
                         <span className="figures">{duration(session.other)}</span>
                       </li>
                       {session.attempts.map((attempt, i) => (
@@ -1042,7 +1054,7 @@ export function Tracking({
             <section className="surface report-overview" aria-label="Total do período">
               <dl className="report-totals">
                 <div className="report-time">
-                  <dt>Tempo estudado</dt>
+                  <dt>{t('Tempo estudado')}</dt>
                   <dd>{totalDuration(report.studied)}</dd>
                   {comparison && <dd className="report-note">{comparison}</dd>}
                 </div>
@@ -1052,7 +1064,7 @@ export function Tracking({
                   <SubjectGoalsTotal paces={openPaces} range={range} today={today} />
                 )}
                 <div>
-                  <dt>Dias de estudo</dt>
+                  <dt>{t('Dias de estudo')}</dt>
                   <dd>{report.daysStudied}</dd>
                 </div>
               </dl>
@@ -1061,20 +1073,20 @@ export function Tracking({
           )}
           <section className="surface subject-report" aria-labelledby="subjects-title">
             <h3 id="subjects-title" ref={comparisonHeading} tabIndex={-1}>
-              Comparar matérias
+              {t('Comparar matérias')}
             </h3>
             {!report.subjects.length && (
-              <p className="muted">Adicione uma matéria na tela Estudo para começar o acompanhamento.</p>
+              <p className="muted">{t('Adicione uma matéria na tela Estudo para começar o acompanhamento.')}</p>
             )}
             {shown.length > 0 && (
               <table className="subject-totals" role="table" aria-labelledby="subjects-title">
                 <thead role="rowgroup">
                   <tr role="row">
-                    <th scope="col">Matéria</th>
-                    <th scope="col">Estudado</th>
+                    <th scope="col">{t('Matéria')}</th>
+                    <th scope="col">{t('Estudado')}</th>
                     <th scope="col">Meta</th>
-                    <th scope="col">Dias de estudo</th>
-                    <th scope="col">Exercícios</th>
+                    <th scope="col">{t('Dias de estudo')}</th>
+                    <th scope="col">{t('Exercícios')}</th>
                   </tr>
                 </thead>
                 <tbody role="rowgroup">
@@ -1085,12 +1097,11 @@ export function Tracking({
                           <SubjectTag data={data} id={row.id}>
                             {row.name}
                           </SubjectTag>
-                          <span aria-hidden="true"> ›</span>
                         </button>
                       </th>
                       <td role="cell">
                         <span className="metric-label" aria-hidden="true">
-                          Estudado
+                          {t('Estudado')}
                         </span>
                         <strong className="figures">{totalDuration(row.studied)}</strong>
                       </td>
@@ -1102,15 +1113,15 @@ export function Tracking({
                       </td>
                       <td role="cell">
                         <span className="metric-label" aria-hidden="true">
-                          Dias de estudo
+                          {t('Dias de estudo')}
                         </span>
                         {row.daysStudied}
                       </td>
                       <td role="cell">
                         <span className="metric-label" aria-hidden="true">
-                          Exercícios
+                          {t('Exercícios')}
                         </span>
-                        {exerciseCount(row)}
+                        {exerciseCount(row, t)}
                       </td>
                     </tr>
                   ))}
@@ -1120,14 +1131,13 @@ export function Tracking({
             {idle.length > 0 && (
               <details className="idle-subjects">
                 <summary>
-                  {idle.length === 1 ? '1 matéria sem estudo nem meta' : `${idle.length} matérias sem estudo nem meta`}
+                  {idle.length} {t(idle.length === 1 ? 'matéria sem estudo nem meta' : 'matérias sem estudo nem meta')}
                 </summary>
                 <ul className="report-lines">
                   {idle.map((row) => (
                     <li key={row.id}>
                       <button type="button" className="report-subject" onClick={() => showSubject(row.id)}>
                         {row.name}
-                        <span aria-hidden="true"> ›</span>
                       </button>
                     </li>
                   ))}
@@ -1135,7 +1145,7 @@ export function Tracking({
               </details>
             )}
           </section>
-          <LessonsReport data={data} range={range} today={today} receive={receive} />
+          {space === 'study' && <LessonsReport data={data} range={range} today={today} receive={receive} />}
         </>
       )}
     </section>

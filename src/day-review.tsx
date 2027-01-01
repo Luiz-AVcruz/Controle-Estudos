@@ -15,6 +15,7 @@ import type { Data, Day } from './study';
 import { reviewMarkdown } from './review-export';
 import type { DayReview } from './review-export';
 import { useReviewRecording } from './review-recording';
+import { useSay } from './space';
 import './day-review.css';
 
 const audioTypes = {
@@ -26,6 +27,7 @@ const audioTypes = {
 } satisfies Record<NonNullable<DayReview['audio']>, string>;
 
 function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: Day; highlightShiftedStudy: boolean }) {
+  const t = useSay();
   const { sessions, timeBySubject, studyTime, dailyTarget, goals, exercises, tasks } = dayStudy(data, day, 0);
   const today = localToday();
   const outcome = dailyGoalStatus(dailyTarget, studyTime, day, today, goalMarked(data, day));
@@ -38,7 +40,7 @@ function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: 
   ];
   return (
     <aside className="review-context" aria-labelledby="review-context-title">
-      <h3 id="review-context-title">Estudo registrado</h3>
+      <h3 id="review-context-title">{t('Estudo registrado')}</h3>
       <p className="review-context-total figures">{duration(studyTime)}</p>
       {outcome && (
         <p className="goal-outcome" data-outcome={outcome}>
@@ -50,7 +52,7 @@ function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: 
         </p>
       )}
       {subjects.length > 0 && (
-        <ul className="review-subjects" aria-label="Tempo por matéria">
+        <ul className="review-subjects" aria-label={t('Tempo por matéria')}>
           {subjects.map((subject) => {
             const studied = timeBySubject.get(subject.id) ?? 0;
             const target = (goals.find((goal) => goal.subject === subject.id)?.minutes ?? 0) * 60;
@@ -60,7 +62,7 @@ function ReviewContext({ data, day, highlightShiftedStudy }: { data: Data; day: 
                 <span className="figures">{duration(studied)}</span>
                 {target > 0 && (
                   <small>
-                    Meta de {duration(target)} ·{' '}
+                    Meta de {duration(target)}.{' '}
                     {dailyGoalLabel(target, studied, day, today, goalMarked(data, day, subject.id))}
                   </small>
                 )}
@@ -117,6 +119,7 @@ export function DayReviewDialog({
   onClose: () => void;
   onPlan: (title: string) => void;
 }) {
+  const t = useSay();
   const [saved, setSaved] = useState(initial);
   const [note, setNote] = useState(initial.note);
   const [nextStep, setNextStep] = useState(initial.next_step);
@@ -256,7 +259,7 @@ export function DayReviewDialog({
 
   function exportDay() {
     void run('exporting', async () => {
-      const markdown = reviewMarkdown(data, day, saved);
+      const markdown = reviewMarkdown(data, day, saved, { t });
       if (await tauri.core.invoke<boolean>('export_review', { day, markdown })) {
         setNotice(saved.audio ? 'Markdown e áudio exportados.' : 'Markdown exportado.');
       }
@@ -290,7 +293,7 @@ export function DayReviewDialog({
                   setNote(event.target.value);
                   setNotice('');
                 }}
-                placeholder="O que você estudou? O que ficou para depois?"
+                placeholder={`${t('O que você estudou?')} O que ficou para depois?`}
                 rows={5}
                 maxLength={8000}
               />

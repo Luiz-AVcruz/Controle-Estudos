@@ -4,12 +4,14 @@ mod finance;
 mod preferences;
 mod review_commands;
 mod schedule;
+mod space;
 mod storage;
 mod study;
 
 use chrono::NaiveDate;
 use preferences::PreferencesState;
 use review_commands::ReviewEditor;
+use space::{Snapshot, Space, Spaces};
 use std::{
     collections::BTreeSet,
     fs::File,
@@ -38,7 +40,7 @@ const SIGTERM: i32 = 15;
 
 const TICK: std::time::Duration = std::time::Duration::from_secs(10);
 
-struct App(Mutex<Store>);
+struct App(Mutex<Spaces>);
 
 // Itens do menu da bandeja que acompanham a sessão aberta.
 #[derive(Default)]
@@ -46,25 +48,32 @@ struct SessionMenu(Mutex<Option<(MenuItem<Wry>, MenuItem<Wry>)>>);
 
 struct Store {
     path: PathBuf,
-    backups: PathBuf,
     data: Data,
     running: Option<Instant>,
     review_days: BTreeSet<NaiveDate>,
 }
 
-#[derive(Clone, serde::Serialize)]
-struct Snapshot {
-    data: Data,
-    interrupted: bool,
-    elapsed: u64,
-    today: String,
-    review_days: BTreeSet<NaiveDate>,
-}
-
 impl Store {
+    fn open(path: PathBuf) -> Result<Self> {
+        let data = storage::open(&path)?;
+        let review_days = storage::review_days(&path)?;
+        Ok(Self {
+            path,
+            data,
+            running: None,
+            review_days,
+        })
+    }
+
+    fn elapsed(&self) -> u64 {
+        self.running.map_or(0, |start| start.elapsed().as_secs())
+    }
+
     fn pause_if_running(&mut self) -> Result<()> {
         if self.running.is_some() {
-            self.apply(Action::Pause)?;
+            let at = Instant::now();
+            let data = self.prepare(Action::Pause, at)?;
+            self.commit(data, at)?;
         }
         Ok(())
     }
@@ -74,11 +83,9 @@ impl Store {
         started.is_some() && self.running.is_none()
     }
 
-    /// Resumo da sessão para a janela e a bandeja, com a ação oferecida no menu.
     fn session_status(&self) -> Option<(String, &'static str)> {
         let (subject, seconds) = self.data.open_session()?;
-        let live = self.running.map_or(0, |start| start.elapsed().as_secs());
-        let minutes = (seconds + live) / 60;
+        let minutes = (seconds + self.elapsed()) / 60;
         let time = match (minutes / 60, minutes % 60) {
             (0, minutes) => format!("{minutes} min"),
             (hours, 0) => format!("{hours} h"),
@@ -94,38 +101,32 @@ impl Store {
         Some((format!("{subject} · {time}{state}"), action))
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            data: self.data.clone(),
-            interrupted: self.interrupted(),
-            elapsed: self.running.map_or(0, |start| start.elapsed().as_secs()),
-            today: chrono::Local::now().date_naive().to_string(),
-            review_days: self.review_days.clone(),
-        }
-    }
-
     /// Grava só quando a operação informa que mudou alguma coisa.
-    fn change(&mut self, edit: impl FnOnce(&mut Data) -> Result<bool>) -> Result<Option<Snapshot>> {
+    fn change(&mut self, edit: impl FnOnce(&mut Data) -> Result<bool>) -> Result<bool> {
         let mut data = self.data.clone();
         if !edit(&mut data)? {
-            return Ok(None);
+            return Ok(false);
         }
         storage::save(&self.path, &data)?;
         self.data = data;
-        Ok(Some(self.snapshot()))
+        Ok(true)
     }
 
-    fn apply(&mut self, action: Action) -> Result<Snapshot> {
+    /// Calcula o estado seguinte sem gravar.
+    fn prepare(&self, action: Action, at: Instant) -> Result<Data> {
         let mut data = self.data.clone();
-        let at = Instant::now();
         let elapsed = self.running.map(|start| at.duration_since(start).as_secs());
         data.apply(action, chrono::Local::now(), elapsed)?;
+        Ok(data)
+    }
+
+    fn commit(&mut self, data: Data, at: Instant) -> Result<()> {
         storage::save(&self.path, &data)?;
         if self.data.active != data.active {
             self.running = data.active.as_ref().and_then(|a| a.started.map(|_| at));
         }
         self.data = data;
-        Ok(self.snapshot())
+        Ok(())
     }
 }
 
@@ -136,7 +137,7 @@ fn refresh_session(app: &AppHandle) {
         let Some(state) = handle.try_state::<App>() else {
             return;
         };
-        let Ok(status) = state.0.lock().map(|store| store.session_status()) else {
+        let Ok(status) = state.0.lock().map(|spaces| spaces.session_status()) else {
             return;
         };
         if let Some(window) = handle.get_webview_window("main") {
@@ -171,27 +172,34 @@ fn refresh_session(app: &AppHandle) {
 fn toggle_session(app: &AppHandle) {
     let result = {
         let state = app.state::<App>();
-        let Ok(mut store) = state.0.lock() else {
+        let Ok(mut spaces) = state.0.lock() else {
             return;
         };
+        let space = spaces.featured();
+        let store = spaces.store(space);
         if store.interrupted() {
-            None
+            Err(space)
         } else {
             let action = if store.running.is_some() {
                 Action::Pause
             } else {
                 Action::Resume
             };
-            Some(store.apply(action))
+            Ok(spaces
+                .apply(space, action, false)
+                .map(|()| spaces.snapshot()))
         }
     };
     match result {
-        None => show_main(app),
-        Some(Ok(snapshot)) => {
+        Err(space) => {
+            show_main(app);
+            let _ = app.emit("open-session", space);
+        }
+        Ok(Ok(snapshot)) => {
             let _ = app.emit("session-changed", snapshot);
             refresh_session(app);
         }
-        Some(Err(error)) => {
+        Ok(Err(error)) => {
             show_main(app);
             let _ = app.emit("close-error", error);
         }
@@ -272,33 +280,39 @@ fn create_tray(app: &AppHandle) -> Result<()> {
 }
 
 #[tauri::command]
-fn snapshot(app: State<App>, editor: State<ReviewEditor>) -> Result<Snapshot> {
+fn snapshot(app: State<App>, editor: State<ReviewEditor>, space: Space) -> Result<Snapshot> {
     // A interface pede o estado ao carregar. Uma revisão aberta antes de recarregar já não existe.
     review_commands::close_review(editor);
-    Ok(app.0.lock().map_err(|_| "Estado indisponível.")?.snapshot())
+    let mut spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
+    spaces.select(space);
+    Ok(spaces.snapshot())
 }
 
 #[tauri::command]
-fn apply(handle: AppHandle, app: State<App>, action: Action) -> Result<Snapshot> {
-    let snapshot = app
-        .0
-        .lock()
-        .map_err(|_| "Estado indisponível.")?
-        .apply(action)?;
+fn apply(
+    handle: AppHandle,
+    app: State<App>,
+    action: Action,
+    space: Space,
+    pause_other: bool,
+) -> Result<Snapshot> {
+    let snapshot = {
+        let mut spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
+        spaces.apply(space, action, pause_other)?;
+        spaces.snapshot()
+    };
     refresh_session(&handle);
     Ok(snapshot)
 }
 
 #[tauri::command]
 fn backup(app: State<App>) -> Result<String> {
-    let store = app.0.lock().map_err(|_| "Estado indisponível.")?;
-    Ok(storage::backup(&store.path, &store.backups)?
-        .display()
-        .to_string())
+    let spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
+    Ok(spaces.backup()?.display().to_string())
 }
 
 #[tauri::command]
-async fn restore(window: WebviewWindow) -> Result<Option<Snapshot>> {
+async fn restore(window: WebviewWindow) -> Result<Option<(Snapshot, bool)>> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut picker = window
             .dialog()
@@ -334,17 +348,12 @@ async fn restore(window: WebviewWindow) -> Result<Option<Snapshot>> {
             return Ok(None);
         }
         let app = window.state::<App>();
-        let mut store = app.0.lock().map_err(|_| "Estado indisponível.")?;
-        if store.running.is_some() {
-            return Err("Pause a sessão antes de restaurar.".into());
-        }
+        let mut spaces = app.0.lock().map_err(|_| "Estado indisponível.")?;
         let file = File::open(path)
             .map_err(|error| format!("Não foi possível abrir o backup. {error}"))?;
-        let (data, review_days) = storage::restore(&store.path, &store.backups, file)?;
-        store.data = data;
-        store.review_days = review_days;
+        let has_work = spaces.restore(file)?;
         refresh_session(window.app_handle());
-        Ok(Some(store.snapshot()))
+        Ok(Some((spaces.snapshot(), has_work)))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -376,24 +385,27 @@ fn main() {
                 .build(),
         )
         .setup(|app| {
-            let path = app.path().app_data_dir()?.join("horas.sqlite3");
+            // No Linux, mover, maximizar e fechar ficam no cabeçalho da interface.
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                window.set_decorations(false)?;
+            }
+            let data = app.path().app_data_dir()?;
             let backups = app.path().home_dir()?.join("Misc/Backups/Horas");
-            let opened =
-                storage::open(&path).and_then(|data| Ok((data, storage::review_days(&path)?)));
-            let (data, review_days) = match opened {
-                Ok(opened) => opened,
-                Err(error) => {
-                    report_unavailable_data(app.handle(), &path, &error);
-                    return Ok(());
+            let mut stores = Vec::new();
+            for name in [storage::DB_NAME, storage::WORK_DB_NAME] {
+                let path = data.join(name);
+                match Store::open(path.clone()) {
+                    Ok(store) => stores.push(store),
+                    Err(error) => {
+                        report_unavailable_data(app.handle(), &path, &error);
+                        return Ok(());
+                    }
                 }
-            };
-            app.manage(App(Mutex::new(Store {
-                path,
-                data,
-                backups,
-                running: None,
-                review_days,
-            })));
+            }
+            let work = stores.pop().unwrap();
+            let study = stores.pop().unwrap();
+            app.manage(App(Mutex::new(Spaces::new(study, work, backups))));
             let config = app.path().app_config_dir()?.join("preferencias.json");
             let prefs = PreferencesState::open(config);
             let tray = prefs.tray_enabled() && create_tray(app.handle()).is_ok();
@@ -444,7 +456,7 @@ fn main() {
                     .0
                     .lock()
                     .map_err(|_| "Estado indisponível.".to_string())
-                    .and_then(|mut store| store.pause_if_running());
+                    .and_then(|mut spaces| spaces.pause_if_running());
                 match result {
                     Ok(()) => app.exit(0),
                     Err(error) => {
@@ -475,7 +487,7 @@ fn main() {
                     .0
                     .lock()
                     .map_err(|_| "Estado indisponível.".to_string())
-                    .and_then(|mut store| store.pause_if_running());
+                    .and_then(|mut spaces| spaces.pause_if_running());
                 if let Err(error) = result {
                     api.prevent_close();
                     let _ = window.emit("close-error", error);
@@ -514,7 +526,7 @@ fn main() {
                         .0
                         .lock()
                         .map_err(|_| "Estado indisponível.".to_string())
-                        .and_then(|mut store| store.pause_if_running());
+                        .and_then(|mut spaces| spaces.pause_if_running());
                     if let Err(error) = result {
                         eprintln!("Não foi possível pausar a sessão ao sair. {error}");
                     }

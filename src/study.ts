@@ -140,7 +140,7 @@ export function studyDayAction(day: Day, today: Day) {
 
 export function studyDateNote(day: Day, studiedOn: Day | undefined) {
   if (!studiedOn || day === studiedOn) return;
-  return `${day < studiedOn ? 'Compensada' : 'Adiantada'} · feita em ${dayLabel(studiedOn)}`;
+  return `${day < studiedOn ? 'Compensada' : 'Adiantada'}, feita em ${dayLabel(studiedOn)}`;
 }
 
 export function fullDayLabel(day: Day) {
@@ -284,7 +284,7 @@ export function dailyGoalLabel(target: number, studied: number, day: Day, today:
     case 'met':
       return marked && studied < target ? 'Cumprida manualmente' : 'Cumprida';
     case 'missed':
-      return `Não cumprida · faltaram ${duration(target - studied)}`;
+      return `Não cumprida, faltaram ${duration(target - studied)}`;
     case 'pending':
       return day > today && studied === 0 ? 'Planejada' : `Faltam ${duration(target - studied)}`;
     case null:

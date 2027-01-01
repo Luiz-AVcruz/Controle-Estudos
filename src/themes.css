@@ -1,4 +1,5 @@
 [data-theme='light-paper'] {
+  --chrome: #e0d8c6;
   --page: #eee8da;
   --panel: #fbf8ef;
   --summary-paper: #f3ede1;
@@ -15,11 +16,11 @@
   --calendar-selected: #dce7d3;
   --calendar-hover: #eee7d7;
   --calendar-selected-hover: #d1dfc7;
-  --panel-shadow: 0 1px 2px #40321a16, 0 4px 10px #40321a0a;
 }
 
 [data-theme='dark-moss'] {
   color-scheme: dark;
+  --chrome: #171d1a;
   --page: #1e2521;
   --panel: #2a342e;
   --summary-paper: #303d34;
@@ -45,11 +46,10 @@
   --error-edge: #d39683;
   --error-paper: #48332d;
   --error-ink: #f4c7b7;
-  --panel-shadow: 0 1px 3px #10171352, 0 5px 14px #10171332;
 }
 
 :is([data-theme='light-paper'], [data-theme='dark-moss'])
-  :is(.surface:not(.history-goals), .calendar-preview, .history-ledger) {
+  :is(.surface:not(.history-goals, .desk-subjects), .calendar-side, .history-ledger) {
   background-color: var(--panel);
 }
 

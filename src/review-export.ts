@@ -11,6 +11,7 @@ import {
   sessionTime,
   studyDateNote,
 } from './study.ts';
+import { speech, type Say } from './space.ts';
 import type { Data, Day, Session } from './study.ts';
 
 export type DayReview = {
@@ -48,20 +49,20 @@ function validDay(day: Day) {
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === day;
 }
 
-const subjectName = (data: Data, id: number) =>
-  data.subjects.find((subject) => subject.id === id)?.name ?? `Matéria ${id}`;
-const exerciseTitle = (data: Data, id: number) =>
-  data.exercises.find((exercise) => exercise.id === id)?.title ?? `Exercício ${id}`;
+const subjectName = (data: Data, id: number, t: Say) =>
+  data.subjects.find((subject) => subject.id === id)?.name ?? `${t('Matéria')} ${id}`;
+const exerciseTitle = (data: Data, id: number, t: Say) =>
+  data.exercises.find((exercise) => exercise.id === id)?.title ?? `${t('Exercício')} ${id}`;
 
-function sessionMarkdown(data: Data, session: Session) {
+function sessionMarkdown(data: Data, session: Session, t: Say) {
   const total = sessionTime(session, null, 0);
   const attempts = session.attempts.map(
-    (attempt) => `  - ${literal(exerciseTitle(data, attempt.exercise))}: ${duration(attempt.seconds)}`,
+    (attempt) => `  - ${literal(exerciseTitle(data, attempt.exercise, t))}: ${duration(attempt.seconds)}`,
   );
-  const lines = [`- **${literal(subjectName(data, session.subject))}** — ${duration(total)}`];
+  const lines = [`- **${literal(subjectName(data, session.subject, t))}** — ${duration(total)}`];
   const dateNote = studyDateNote(session.day, session.studied_on);
   if (dateNote) lines.push(`  - ${dateNote}`);
-  if (session.other > 0) lines.push(`  - Sem exercício: ${duration(session.other)}`);
+  if (session.other > 0) lines.push(`  - ${t('Sem exercício')}: ${duration(session.other)}`);
   lines.push(...attempts);
   if (session.note?.trim()) lines.push(`  - Anotação: ${literal(session.note)}`);
   return lines.join('\n');
@@ -85,7 +86,12 @@ function dailyTargetSummary(
   return `Em andamento — ${duration(studyTime)} de ${duration(targetSeconds)} (faltam ${duration(Math.max(0, targetSeconds - studyTime))})`;
 }
 
-export function reviewMarkdown(data: Data, day: Day, review: DayReview, today: Day = localToday()): string {
+export function reviewMarkdown(
+  data: Data,
+  day: Day,
+  review: DayReview,
+  { today = localToday(), t = speech.study }: { today?: Day; t?: Say } = {},
+): string {
   if (!validDay(day)) throw new RangeError(`Data inválida: ${day}`);
   if (!validDay(today)) throw new RangeError(`Data de referência inválida: ${today}`);
 
@@ -103,38 +109,38 @@ export function reviewMarkdown(data: Data, day: Day, review: DayReview, today: D
   }
 
   const sections = [
-    `# Revisão de estudo — ${day}\n\n${fullDayLabel(day)}`,
-    `## Resumo\n\n**Tempo estudado:** ${duration(daily.studyTime)}\n\n**Meta diária:** ${dailyGoalSummary}`,
+    `# ${t('Revisão de estudo')} — ${day}\n\n${fullDayLabel(day)}`,
+    `## Resumo\n\n**${t('Tempo estudado')}:** ${duration(daily.studyTime)}\n\n**Meta diária:** ${dailyGoalSummary}`,
   ];
 
   if (subjectIds.size) {
     const goalsBySubject = new Map(daily.goals.map(({ subject, minutes }) => [subject, minutes * 60]));
     const rows = [...subjectIds]
-      .sort((a, b) => subjectName(data, a).localeCompare(subjectName(data, b), 'pt-BR'))
+      .sort((a, b) => subjectName(data, a, t).localeCompare(subjectName(data, b, t), 'pt-BR'))
       .map((id) => {
         const studied = daily.timeBySubject.get(id) ?? 0;
         const goal = goalsBySubject.get(id);
         const progress = goal
           ? ` · Meta de ${duration(goal)} (${dailyGoalLabel(goal, studied, day, today, goalMarked(data, day, id))})`
           : '';
-        return `- **${literal(subjectName(data, id))}** — ${duration(studied)}${progress}`;
+        return `- **${literal(subjectName(data, id, t))}** — ${duration(studied)}${progress}`;
       });
-    sections.push(`## Matérias e metas\n\n${rows.join('\n')}`);
+    sections.push(`## ${t('Matérias e metas')}\n\n${rows.join('\n')}`);
   }
 
   if (sessions.length)
-    sections.push(`## Sessões\n\n${sessions.map((session) => sessionMarkdown(data, session)).join('\n')}`);
+    sections.push(`## Sessões\n\n${sessions.map((session) => sessionMarkdown(data, session, t)).join('\n')}`);
 
   if (exercises.size) {
     const rows = [...exercises.values()]
       .sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'))
       .map((exercise) => {
-        const status = exercise.done ? `Concluído em ${literal(exercise.done)}` : 'Pendente';
+        const status = exercise.done ? `${t('Concluído em')} ${literal(exercise.done)}` : 'Pendente';
         const studied = daily.timeByExercise.get(exercise.id) ?? 0;
-        const time = studied > 0 ? ` · estudado por ${duration(studied)}` : '';
+        const time = studied > 0 ? ` · ${t('estudado')} por ${duration(studied)}` : '';
         return `- **${literal(exercise.title)}** — ${status}${time}`;
       });
-    sections.push(`## Exercícios\n\n${rows.join('\n')}`);
+    sections.push(`## ${t('Exercícios')}\n\n${rows.join('\n')}`);
   }
 
   if (daily.tasks.length) {

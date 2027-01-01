@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Form } from './form';
-import { SubjectTag } from './subject-tag';
+import { spaces, useSay, type Space } from './space';
 import {
   openSubjects,
   subjectHue,
@@ -18,6 +18,8 @@ export type TimerAction =
   | { type: 'pause' | 'resume' | 'finish' }
   | { type: 'recover'; seconds: number }
   | { type: 'toggle_exercise'; id: number; day: Day };
+
+export type OtherSession = { space: Space; subject: string; seconds: number; interrupted: boolean };
 
 export function useStudyClock(running: boolean, elapsed: number) {
   const [today, setToday] = useState(localToday);
@@ -66,6 +68,7 @@ const clock = (seconds: number) =>
 
 /** Mantém a sessão à mão quando o cronômetro está fora da tela. */
 export function SessionBar({
+  space,
   subject,
   exercise,
   elapsed,
@@ -76,6 +79,7 @@ export function SessionBar({
   toggle,
   open,
 }: {
+  space?: string;
   subject: ReactNode;
   exercise?: string;
   elapsed: number;
@@ -89,6 +93,7 @@ export function SessionBar({
   return (
     <section className="session-bar" aria-label="Sessão aberta">
       <button type="button" className="session-bar-open" title="Abrir o cronômetro" onClick={open}>
+        {space && <span className="session-bar-space">{space}</span>}
         <strong>{subject}</strong>
         {exercise && <small>{exercise}</small>}
       </button>
@@ -108,6 +113,32 @@ export function SessionBar({
         </button>
       )}
     </section>
+  );
+}
+
+/** Sessão do espaço que não está aberto. O tempo corre a partir do último estado recebido. */
+export function OtherSessionBar({
+  other,
+  ...actions
+}: {
+  other: OtherSession;
+  disabled: boolean;
+  toggle: () => void;
+  open: () => void;
+}) {
+  const { live, resetClock } = useStudyClock(!other.interrupted, other.seconds);
+  const reset = useEffectEvent(resetClock);
+  useLayoutEffect(() => reset(), [other]);
+  return (
+    <SessionBar
+      {...actions}
+      space={spaces[other.space]}
+      subject={other.subject}
+      elapsed={other.interrupted ? other.seconds : live}
+      running={!other.interrupted}
+      interrupted={other.interrupted}
+      timerState={other.interrupted ? 'Sessão interrompida' : 'Em andamento'}
+    />
   );
 }
 
@@ -140,6 +171,7 @@ export function StudyTimer({
   finish: () => void;
   switchSubject: (subject: number) => void;
 }) {
+  const t = useSay();
   const active = data.active;
   const currentAttempt = active?.attempt != null ? current?.attempts[active.attempt] : undefined;
   const elapsed = current ? sessionTime(current, active, live) : 0;
@@ -151,7 +183,7 @@ export function StudyTimer({
         checked={alreadyStudying}
         onChange={(e) => setAlreadyStudying(e.target.checked)}
       />
-      <span>Já comecei a estudar</span>
+      <span>{t('Já comecei a estudar')}</span>
     </label>
   );
 
@@ -164,13 +196,7 @@ export function StudyTimer({
     >
       <div className="timer-header">
         <h2 ref={timerHeading} tabIndex={-1}>
-          {current ? (
-            <SubjectTag data={data} id={current.subject}>
-              {data.subjects.find((s) => s.id === current.subject)?.name}
-            </SubjectTag>
-          ) : (
-            'Cronômetro'
-          )}
+          {current ? data.subjects.find((s) => s.id === current.subject)?.name : 'Cronômetro'}
         </h2>
         {current && (
           <p
@@ -208,7 +234,7 @@ export function StudyTimer({
               >
                 {active?.started != null && <p>O trecho em aberto começou {startedLabel(active.started, today)}.</p>}
                 <label>
-                  Minutos estudados nesse trecho
+                  {t('Minutos estudados nesse trecho')}
                   <input name="minutes" type="number" min="0" max="44640" required />
                 </label>
                 <button className="primary">Recuperar e pausar</button>
@@ -228,18 +254,18 @@ export function StudyTimer({
                         switchSubject(current.subject);
                       }}
                     >
-                      Trocar matéria…
+                      {t('Trocar matéria…')}
                     </button>
                   )}
                 </div>
                 <div className="timer-exercise">
                   <label>
-                    Exercício atual
+                    {t('Exercício atual')}
                     <select
                       value={currentAttempt?.exercise ?? ''}
                       onChange={(e) => void act({ type: 'select', exercise: Number(e.target.value) || null })}
                     >
-                      <option value="">Sem exercício</option>
+                      <option value="">{t('Sem exercício')}</option>
                       {data.exercises
                         .filter((e) => e.subject === current.subject)
                         .map((e) => (
@@ -252,7 +278,8 @@ export function StudyTimer({
                   {currentAttempt && (
                     <div className="attempt-time between">
                       <span>
-                        Neste exercício <strong className="figures">{duration(currentAttempt.seconds + live)}</strong>
+                        {t('Neste exercício')}{' '}
+                        <strong className="figures">{duration(currentAttempt.seconds + live)}</strong>
                       </span>
                       {data.exercises.find((e) => e.id === currentAttempt.exercise)?.done == null && (
                         <button
@@ -264,7 +291,7 @@ export function StudyTimer({
                             })
                           }
                         >
-                          Marcar concluído
+                          {t('Marcar concluído')}
                         </button>
                       )}
                     </div>

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { withSection, type PreferenceSection, type PreferencesState, type Reminder } from './preference-fields';
+import { SpaceContext, speech } from './space';
 
 const weekdays = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
-function reminderLabel(kind: Reminder['kind']) {
-  return kind === 'study' ? 'Hora de estudar' : 'Metas pendentes';
+function reminderLabel({ kind, space }: Reminder) {
+  return kind === 'study' ? speech[space]('Hora de estudar') : 'Metas pendentes';
 }
 
 export function usePreferences() {
@@ -102,6 +103,9 @@ export function Preferences({
 }) {
   const { saved, draft, loading, saving, testing, error, message, feedback, update, save, testNotification } =
     preferences;
+  const space = useContext(SpaceContext);
+  const t = speech[space];
+  const reminders = draft?.reminders.filter((reminder) => reminder.space === space);
   const changed = preferences.changed(section);
 
   function addReminder(kind: Reminder['kind']) {
@@ -112,6 +116,7 @@ export function Preferences({
         {
           id: Math.max(0, ...current.reminders.map((reminder) => reminder.id)) + 1,
           kind,
+          space,
           time: kind === 'study' ? '09:00' : '20:00',
           weekdays: [1, 2, 3, 4, 5],
           enabled: false,
@@ -153,10 +158,10 @@ export function Preferences({
                   <button
                     type="button"
                     className="text-action add-action"
-                    aria-label="Adicionar horário de estudo"
+                    aria-label={t('Adicionar horário de estudo')}
                     onClick={() => addReminder('study')}
                   >
-                    Horário de estudo
+                    {t('Horário de estudo')}
                   </button>
                   <button
                     type="button"
@@ -168,19 +173,19 @@ export function Preferences({
                   </button>
                 </div>
 
-                {!draft.reminders.length ? (
+                {!reminders?.length ? (
                   <p className="muted empty-reminders">Sem lembretes configurados.</p>
                 ) : (
-                  draft.reminders.map((reminder) => (
+                  reminders.map((reminder) => (
                     <fieldset className="reminder" key={reminder.id}>
-                      <legend>{reminderLabel(reminder.kind)}</legend>
+                      <legend>{reminderLabel(reminder)}</legend>
                       <div className="reminder-topline">
                         <label className="reminder-enabled">
                           <input
                             type="checkbox"
                             role="switch"
                             checked={reminder.enabled}
-                            aria-label={`Ativar lembrete de ${reminderLabel(reminder.kind)}`}
+                            aria-label={`Ativar lembrete de ${reminderLabel(reminder)}`}
                             onChange={(event) =>
                               update((current) => ({
                                 ...current,
@@ -211,7 +216,7 @@ export function Preferences({
                         <button
                           type="button"
                           className="remove-reminder"
-                          aria-label={`Remover lembrete de ${reminderLabel(reminder.kind)}`}
+                          aria-label={`Remover lembrete de ${reminderLabel(reminder)}`}
                           onClick={() =>
                             update((current) => ({
                               ...current,
@@ -242,7 +247,7 @@ export function Preferences({
                         </div>
                         <fieldset
                           className="weekday-picker"
-                          aria-label={`Dias do lembrete de ${reminderLabel(reminder.kind)}`}
+                          aria-label={`Dias do lembrete de ${reminderLabel(reminder)}`}
                         >
                           <legend>Repetir</legend>
                           <div>

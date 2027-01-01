@@ -20,7 +20,8 @@ use tempfile::NamedTempFile;
 use std::io::Cursor;
 
 const LIMIT: usize = 512 * 1024 * 1024;
-const DB_NAME: &str = "horas.sqlite3";
+pub const DB_NAME: &str = "horas.sqlite3";
+pub const WORK_DB_NAME: &str = "trabalho.sqlite3";
 // Aumente a cada campo novo no estado salvo. Uma versão anterior do app descartaria o que não conhece.
 const DB_VERSION: i32 = 4;
 
@@ -144,8 +145,10 @@ pub fn save(path: &Path, data: &Data) -> Result<()> {
     Ok(())
 }
 
-pub fn backup(db: &Path, directory: &Path) -> Result<PathBuf> {
-    read(db)?;
+pub fn backup(study: &Path, work: &Path, directory: &Path) -> Result<PathBuf> {
+    read(study)?;
+    let work = work.exists().then_some(work);
+    work.map(read).transpose()?;
     fs::create_dir_all(directory).map_err(io_error)?;
     let dest = directory.join(format!(
         "horas-{}.tar.gz",
@@ -155,8 +158,13 @@ pub fn backup(db: &Path, directory: &Path) -> Result<PathBuf> {
     let gzip = GzEncoder::new(temp.as_file_mut(), Compression::default());
     let mut archive = tar::Builder::new(gzip);
     archive
-        .append_path_with_name(db, DB_NAME)
+        .append_path_with_name(study, DB_NAME)
         .map_err(io_error)?;
+    if let Some(work) = work {
+        archive
+            .append_path_with_name(work, WORK_DB_NAME)
+            .map_err(io_error)?;
+    }
     archive
         .into_inner()
         .map_err(io_error)?
@@ -176,41 +184,40 @@ fn imported(bytes: Vec<u8>) -> Result<Data> {
     if bytes.len() > LIMIT {
         return Err("Backup acima do limite expandido de 512 MiB.".into());
     }
-    Ok(extract_backup(Cursor::new(bytes))?.data)
+    Ok(extract_backup(Cursor::new(bytes))?.0.data)
 }
 
+type Restored = (Data, BTreeSet<NaiveDate>);
+
 pub fn restore(
-    path: &Path,
+    study: &Path,
+    work: &Path,
     backups: &Path,
     input: impl Read,
-) -> Result<(Data, BTreeSet<NaiveDate>)> {
-    let extracted = extract_backup(input)?;
-    let data = extracted.data;
-    let days = extracted.days;
-    let source_version = extracted.version;
-    let source = open_readonly(extracted.file.path())?;
+) -> Result<(Restored, Option<Restored>)> {
+    let (new_study, new_work) = extract_backup(input)?;
 
-    open(path)?;
-    backup(path, backups)?;
-    let json = serde_json::to_string(&data).map_err(|error| error.to_string())?;
-    let mut destination = Connection::open(path).map_err(db_error)?;
+    open(study)?;
+    open(work)?;
+    backup(study, work, backups)?;
+    let mut destination = Connection::open(study).map_err(db_error)?;
+    let work = work.to_str().ok_or("Pasta de dados inválida.")?;
+    destination
+        .execute("ATTACH DATABASE ?1 AS trabalho", [work])
+        .map_err(db_error)?;
+    // Uma transação só, para não restaurar um espaço e deixar o outro para trás.
     let transaction = destination
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
-    let updated = transaction
-        .execute("UPDATE app_state SET data=?1 WHERE id=1", [&json])
-        .map_err(db_error)?;
-    if updated != 1 {
-        return Err("Banco inválido ou versão incompatível.".into());
-    }
-    transaction
-        .execute("DELETE FROM study_reviews", [])
-        .map_err(db_error)?;
-    if source_version >= 2 {
-        reviews::copy_reviews(&source, &transaction, &days)?;
+    new_study.replace(&transaction, "main")?;
+    if let Some(new_work) = &new_work {
+        new_work.replace(&transaction, "trabalho")?;
     }
     transaction.commit().map_err(db_error)?;
-    Ok((data, days))
+    Ok((
+        (new_study.data, new_study.days),
+        new_work.map(|work| (work.data, work.days)),
+    ))
 }
 
 struct ExtractedBackup {
@@ -220,37 +227,63 @@ struct ExtractedBackup {
     version: i32,
 }
 
-fn extract_backup(input: impl Read) -> Result<ExtractedBackup> {
+impl ExtractedBackup {
+    fn replace(&self, transaction: &rusqlite::Transaction<'_>, schema: &str) -> Result<()> {
+        let json = serde_json::to_string(&self.data).map_err(|error| error.to_string())?;
+        let updated = transaction
+            .execute(
+                &format!("UPDATE {schema}.app_state SET data=?1 WHERE id=1"),
+                [&json],
+            )
+            .map_err(db_error)?;
+        if updated != 1 {
+            return Err("Banco inválido ou versão incompatível.".into());
+        }
+        transaction
+            .execute(&format!("DELETE FROM {schema}.study_reviews"), [])
+            .map_err(db_error)?;
+        if self.version >= 2 {
+            let source = open_readonly(self.file.path())?;
+            reviews::copy_reviews(&source, transaction, schema, &self.days)?;
+        }
+        Ok(())
+    }
+}
+
+/// Lê o estudo e, nos backups que já têm os dois espaços, o Trabalho.
+fn extract_backup(input: impl Read) -> Result<(ExtractedBackup, Option<ExtractedBackup>)> {
     let mut gzip = MultiGzDecoder::new(input);
-    let mut temp = NamedTempFile::new().map_err(io_error)?;
-    let entry_size = {
+    let mut files = Vec::new();
+    let mut expanded = 0u64;
+    {
         let mut archive = tar::Archive::new(&mut gzip);
-        let mut entries = archive.entries().map_err(io_error)?;
-        let mut entry = entries
-            .next()
-            .ok_or("O backup está vazio.")?
-            .map_err(io_error)?;
-        if entry.path().map_err(io_error)?.as_ref() != Path::new(DB_NAME)
-            || !entry.header().entry_type().is_file()
-            || entry.size() > LIMIT as u64
-            || entry.pax_extensions().map_err(io_error)?.is_some()
-        {
-            return Err("O backup deve conter apenas o banco do Horas.".into());
+        for entry in archive.entries().map_err(io_error)? {
+            let mut entry = entry.map_err(io_error)?;
+            let expected = match files.len() {
+                0 => DB_NAME,
+                1 => WORK_DB_NAME,
+                _ => return Err("O backup contém arquivos extras.".into()),
+            };
+            expanded = expanded.saturating_add(entry.size());
+            if entry.path().map_err(io_error)?.as_ref() != Path::new(expected)
+                || !entry.header().entry_type().is_file()
+                || expanded > LIMIT as u64
+                || entry.pax_extensions().map_err(io_error)?.is_some()
+            {
+                return Err("O backup deve conter apenas os bancos do Horas.".into());
+            }
+            let size = entry.size();
+            let mut temp = NamedTempFile::new().map_err(io_error)?;
+            std::io::copy(&mut entry, &mut temp).map_err(io_error)?;
+            if temp.as_file().metadata().map_err(io_error)?.len() != size {
+                return Err("O banco do backup está incompleto.".into());
+            }
+            files.push(temp);
         }
-        let entry_size = entry.size();
-        std::io::copy(&mut entry, &mut temp).map_err(io_error)?;
-        if temp.as_file().metadata().map_err(io_error)?.len() != entry_size {
-            return Err("O banco do backup está incompleto.".into());
-        }
-        if entries.next().transpose().map_err(io_error)?.is_some() {
-            return Err("O backup contém arquivos extras.".into());
-        }
-        entry_size
-    };
+    }
 
     // Alcance o fim para que o decodificador confira o CRC do gzip.
     let mut tail = [0; 8192];
-    let mut expanded = entry_size;
     loop {
         let len = gzip.read(&mut tail).map_err(io_error)?;
         if len == 0 {
@@ -261,13 +294,17 @@ fn extract_backup(input: impl Read) -> Result<ExtractedBackup> {
             return Err("O backup excede o limite ou contém dados extras.".into());
         }
     }
-    let (data, version, days) = inspect(temp.path())?;
-    Ok(ExtractedBackup {
-        file: temp,
-        data,
-        days,
-        version,
-    })
+    let mut databases = files.into_iter().map(|file| {
+        let (data, version, days) = inspect(file.path())?;
+        Ok::<_, String>(ExtractedBackup {
+            file,
+            data,
+            days,
+            version,
+        })
+    });
+    let study = databases.next().ok_or("O backup está vazio.")??;
+    Ok((study, databases.next().transpose()?))
 }
 
 #[cfg(test)]
@@ -326,13 +363,19 @@ mod tests {
                 [],
             )
             .unwrap();
-        let archive = backup(&db, &temp.path().join("backups")).unwrap();
+        let archive = backup(
+            &db,
+            &temp.path().join(WORK_DB_NAME),
+            &temp.path().join("backups"),
+        )
+        .unwrap();
 
         open(&db).unwrap();
         let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
         assert_eq!(review(&db, day).unwrap().note, "Resumo");
-        let (_, days) = restore(
+        let ((_, days), _) = restore(
             &db,
+            &temp.path().join("novo-trabalho.sqlite3"),
             &temp.path().join("before"),
             fs::File::open(archive).unwrap(),
         )
@@ -403,7 +446,12 @@ mod tests {
             AudioChange::Replace(b"RIFF\0\0\0\0WAVEaudio"),
         )
         .unwrap();
-        let archive = backup(&db, &temp.path().join("backups")).unwrap();
+        let archive = backup(
+            &db,
+            &temp.path().join(WORK_DB_NAME),
+            &temp.path().join("backups"),
+        )
+        .unwrap();
         let destination = temp.path().join("restored.sqlite3");
         open(&destination).unwrap();
         save_review(
@@ -415,7 +463,13 @@ mod tests {
         )
         .unwrap();
         let file = fs::File::open(archive).unwrap();
-        let (restored, days) = restore(&destination, &temp.path().join("before"), file).unwrap();
+        let ((restored, days), _) = restore(
+            &destination,
+            &temp.path().join("novo-trabalho.sqlite3"),
+            &temp.path().join("before"),
+            file,
+        )
+        .unwrap();
         assert_eq!(
             serde_json::to_value(restored).unwrap(),
             serde_json::to_value(data).unwrap()
@@ -448,11 +502,17 @@ mod tests {
                 .unwrap();
         }
         save(&db, &data).unwrap();
-        let archive = backup(&db, &temp.path().join("backups")).unwrap();
+        let archive = backup(
+            &db,
+            &temp.path().join(WORK_DB_NAME),
+            &temp.path().join("backups"),
+        )
+        .unwrap();
         let destination = temp.path().join("restored.sqlite3");
         open(&destination).unwrap();
         restore(
             &destination,
+            &temp.path().join("novo-trabalho.sqlite3"),
             &temp.path().join("before"),
             fs::File::open(archive).unwrap(),
         )
@@ -487,14 +547,25 @@ mod tests {
             )
             .unwrap();
         save(&legacy, &legacy_data).unwrap();
-        let archive = backup(&legacy, &temp.path().join("legacy-backups")).unwrap();
+        let archive = backup(
+            &legacy,
+            &temp.path().join(WORK_DB_NAME),
+            &temp.path().join("legacy-backups"),
+        )
+        .unwrap();
 
         let destination = temp.path().join("current.sqlite3");
         open(&destination).unwrap();
         let day = Local::now().date_naive();
         save_review(&destination, day, "Atual", "", AudioChange::Keep).unwrap();
         let file = fs::File::open(archive).unwrap();
-        let (restored, days) = restore(&destination, &temp.path().join("before-v1"), file).unwrap();
+        let ((restored, days), _) = restore(
+            &destination,
+            &temp.path().join("novo-trabalho.sqlite3"),
+            &temp.path().join("before-v1"),
+            file,
+        )
+        .unwrap();
         assert_eq!(
             serde_json::to_value(restored).unwrap(),
             serde_json::to_value(legacy_data).unwrap()
@@ -543,7 +614,12 @@ mod tests {
                 rusqlite::params![day, b"not an ogg file".as_slice()],
             )
             .unwrap();
-        assert!(backup(&db, &temp.path().join("backups")).is_err());
+        assert!(backup(
+            &db,
+            &temp.path().join(WORK_DB_NAME),
+            &temp.path().join("backups")
+        )
+        .is_err());
 
         let gzip = GzEncoder::new(Vec::new(), Compression::default());
         let mut archive = tar::Builder::new(gzip);
@@ -552,7 +628,13 @@ mod tests {
         assert!(imported(bytes.clone()).is_err());
         let missing = temp.path().join("not-created.sqlite3");
         let backup_dir = temp.path().join("not-created-backups");
-        assert!(restore(&missing, &backup_dir, Cursor::new(bytes)).is_err());
+        assert!(restore(
+            &missing,
+            &temp.path().join("novo-trabalho.sqlite3"),
+            &backup_dir,
+            Cursor::new(bytes)
+        )
+        .is_err());
         assert!(!missing.exists());
         assert!(!backup_dir.exists());
     }
@@ -571,7 +653,12 @@ mod tests {
         )
         .unwrap();
         save(&db, &data).unwrap();
-        let archive = backup(&db, &temp.path().join("backups")).unwrap();
+        let archive = backup(
+            &db,
+            &temp.path().join(WORK_DB_NAME),
+            &temp.path().join("backups"),
+        )
+        .unwrap();
         let bytes = fs::read(archive).unwrap();
         save(&db, &Data::default()).unwrap();
         assert!(imported(bytes[..bytes.len() - 5].to_vec()).is_err());

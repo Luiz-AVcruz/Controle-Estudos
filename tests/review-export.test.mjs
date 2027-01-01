@@ -107,14 +107,14 @@ test('exports daily target progress as completed and keeps a current day pending
   };
   const review = { note: '', next_step: '', audio: null };
 
-  const completed = reviewMarkdown(data, day, review, '2025-05-08');
+  const completed = reviewMarkdown(data, day, review, { today: '2025-05-08' });
   assert.match(completed, /\*\*Meta diária:\*\* Cumprida — 2\u00a0min 30\u00a0s de 2\u00a0min/);
 
   const pendingData = {
     ...data,
     sessions: [{ id: 1, day, subject: 1, attempts: [], other: 30, note: '' }],
   };
-  const pending = reviewMarkdown(pendingData, day, review, day);
+  const pending = reviewMarkdown(pendingData, day, review, { today: day });
   assert.match(pending, /\*\*Meta diária:\*\* Em andamento — 30\u00a0s de 2\u00a0min/);
 });
 
@@ -130,7 +130,7 @@ test('a revisão distingue metas marcadas à mão do tempo registrado', () => {
       { day, subject: null, minutes: 30 },
     ],
   };
-  const text = reviewMarkdown(data, day, { note: '', next_step: '' }, '2026-12-14');
+  const text = reviewMarkdown(data, day, { note: '', next_step: '' }, { today: '2026-12-14' });
   assert.equal(text.match(/Cumprida manualmente/g)?.length, 2);
   assert.match(text, /Tempo estudado:\*\* 0\ss/);
   assert.doesNotMatch(text, /## Sessões|faltaram/);
